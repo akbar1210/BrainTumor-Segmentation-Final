@@ -1,0 +1,64 @@
+KEAMANAN, PRIVASI, DAN ROLE
+
+PUBLIC REGISTRATION
+- Public register hanya menerima email, nama lengkap, dan password.
+- Backend menetapkan role=examiner dan is_active=true.
+- Role yang dikirim klien, termasuk admin, tidak digunakan.
+- Tidak ada approval admin sebelum examiner aktif.
+
+ROLE
+ADMIN
+- Akses seluruh data dan administrasi.
+
+RESEARCHER
+- Role lama tetap tersedia.
+- Akses data pasien miliknya sendiri dan fitur penelitian yang diizinkan.
+
+EXAMINER
+- Role self-registration.
+- Mengelola workspace dan data miliknya sendiri.
+- Tidak dapat melihat MRI/pasien/dataset/job milik examiner lain.
+- Mendapat kemampuan inference, anotasi, evaluasi, dan review yang sama
+  dengan kebijakan researcher dalam aplikasi saat ini.
+
+ANNOTATOR
+- Hanya pasien yang ditugaskan.
+- Dapat membaca dan membuat/mengedit anotasi sesuai izin.
+- Tidak mendapat izin menjalankan inference.
+
+VIEWER
+- Hanya membaca data pasien yang ditugaskan.
+
+PENTING
+Frontend role check hanya menyembunyikan atau menampilkan kontrol UI.
+Backend access control adalah batas keamanan yang sebenarnya. Jangan
+mengandalkan proteksi React saja.
+
+DATA MRI
+- MRI adalah data kesehatan sensitif.
+- Gunakan data de-identified bila memungkinkan.
+- Pastikan memiliki otorisasi/consent yang diperlukan.
+- Gunakan bucket privat dan server-side credentials.
+- Jangan menaruh nama pasien, nomor rekam medis, atau PHI di log.
+- Jangan membuat URL MRI permanen publik.
+- Batasi akses database dan object storage berdasarkan least privilege.
+
+SECRETS
+- Jangan commit backend/.env, frontend/.env, JWT_SECRET_KEY, DATABASE_URL,
+  Blomp keys, atau HF_TOKEN.
+- Gunakan secret manager/environment settings milik host.
+- Jangan menaruh secret pada VITE_* karena nilainya masuk ke bundle browser.
+- Rotasi secret yang pernah terunggah atau dibagikan.
+
+PRODUCTION
+- Gunakan HTTPS.
+- Atur ALLOWED_ORIGINS ke origin frontend yang tepat, tanpa wildcard.
+- Set ENVIRONMENT=production.
+- Set INFERENCE_WORKER_ENABLED=false pada API service.
+- Jalankan dedicated AI worker menggunakan Dockerfile.worker.
+- Gunakan password admin kuat dan matikan bootstrap setelah admin awal dibuat.
+- Terapkan backup database dan object storage.
+
+BATASAN
+Platform ini adalah perangkat penelitian dan pengelolaan segmentasi, bukan
+alat diagnosis klinis yang tervalidasi. Semua hasil perlu pemeriksaan ahli.

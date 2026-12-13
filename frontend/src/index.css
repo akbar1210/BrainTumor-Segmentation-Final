@@ -1,0 +1,233 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+
+
+:root {
+  font-family: "DM Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #173c2b;
+  background: #f4f8f5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --background: #f4f8f5;
+  --surface: #ffffff;
+  --surface-soft: #f8fbf8;
+  --surface-muted: #eef5ef;
+
+  --border: #e3ece5;
+  --border-strong: #d3e2d7;
+
+  --forest: #176b43;
+  --forest-dark: #104b31;
+  --forest-deep: #0b3021;
+  --green: #27945b;
+  --green-light: #e7f5eb;
+  --mint: #bce8c9;
+
+  --text: #173c2b;
+  --text-secondary: #526c5b;
+  --muted: #82948a;
+
+  --sidebar-width: 258px;
+
+  --shadow-xs: 0 1px 3px rgba(19, 61, 39, 0.035);
+  --shadow-sm: 0 4px 14px rgba(19, 61, 39, 0.045);
+  --shadow-md: 0 10px 28px rgba(19, 61, 39, 0.065);
+  --shadow-lg: 0 20px 50px rgba(19, 61, 39, 0.09);
+
+  --radius-sm: 9px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+}
+
+/* Global Reset */
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  min-height: 100%;
+  scroll-behavior: smooth;
+  scrollbar-color: #b9d5c1 #f1f6f2;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  color: var(--text);
+  background: var(--background);
+}
+
+body,
+button,
+input,
+textarea,
+select {
+  font-family: "DM Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
+button,
+input,
+textarea,
+select {
+  font-size: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img,
+svg {
+  max-width: 100%;
+}
+
+::selection {
+  color: #104b31;
+  background: #ccebd5;
+}
+
+:focus-visible {
+  outline: 3px solid rgba(39, 148, 91, 0.25);
+  outline-offset: 3px;
+}
+
+/* Authentication */
+
+.auth-background {
+  min-height: 100vh;
+  background:
+    radial-gradient(
+      circle at 12% 15%,
+      rgba(166, 221, 181, 0.3),
+      transparent 32%
+    ),
+    radial-gradient(
+      circle at 88% 85%,
+      rgba(194, 231, 204, 0.32),
+      transparent 35%
+    ),
+    linear-gradient(135deg, #f7faf7, #edf5ef);
+}
+
+.auth-card {
+  border: 1px solid rgba(220, 235, 223, 0.9);
+  box-shadow: 0 22px 65px rgba(26, 70, 47, 0.09);
+}
+
+.form-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 14px;
+  color: #183b2c;
+  background: #fff;
+  border: 1px solid #dce7de;
+  border-radius: 11px;
+  outline: none;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.form-input::placeholder {
+  color: #a1afa5;
+}
+
+.form-input:focus {
+  border-color: #39865b;
+  box-shadow: 0 0 0 4px rgba(57, 134, 91, 0.1);
+}
+
+.form-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.primary-button {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 17px;
+  color: #fff;
+  background: linear-gradient(135deg, #21804e, #17633d);
+  border: 1px solid #176b43;
+  border-radius: 11px;
+  box-shadow: 0 5px 14px rgba(23, 107, 67, 0.12);
+  font-size: 12px;
+  font-weight: 700;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    background 0.2s ease;
+}
+
+.primary-button:hover:not(:disabled) {
+  background: linear-gradient(135deg, #176b43, #104b31);
+  box-shadow: 0 8px 18px rgba(23, 107, 67, 0.18);
+  transform: translateY(-1px);
+}
+
+.primary-button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.primary-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+.auth-error {
+  padding: 12px 14px;
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 11px;
+  font-size: 13px;
+}
+
+.auth-success {
+  padding: 12px 14px;
+  color: #166534;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 11px;
+  font-size: 13px;
+}
+
+/* Responsive */
+
+@media (max-width: 800px) {
+  :root {
+    --sidebar-width: 270px;
+  }
+}
+
+/* Accessibility */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

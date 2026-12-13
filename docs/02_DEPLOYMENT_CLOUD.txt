@@ -1,0 +1,88 @@
+PANDUAN ARSITEKTUR DEPLOYMENT CLOUD
+
+ARSITEKTUR
+1. Frontend statis: Cloudflare Pages atau host statis lain.
+2. API: container backend/Dockerfile.
+3. AI worker: container backend/Dockerfile.worker.
+4. Database: PostgreSQL terkelola (contoh kandidat Neon).
+5. Object storage: bucket privat S3-compatible (contoh kandidat Blomp).
+
+API dan worker menggunakan DATABASE_URL yang sama. Job inference disimpan
+di tabel PostgreSQL inference_jobs. Worker mengambil job queued menggunakan
+row locking sehingga API dan worker tidak perlu berbagi filesystem lokal.
+
+BUILD CONTEXT
+Kedua Dockerfile dibangun dari root repository, bukan dari folder backend.
+
+API:
+- Dockerfile: backend/Dockerfile
+- Port: 8000 (atau PORT dari provider)
+- ENVIRONMENT=production
+- INFERENCE_WORKER_ENABLED=false
+- API tidak memasang TensorFlow/PyTorch/Ultralytics.
+- Endpoint inferensi sinkron dan endpoint load model dinonaktifkan pada
+  production; frontend menggunakan antrean asynchronous.
+
+WORKER:
+- Dockerfile: backend/Dockerfile.worker
+- Start command default: python -m app.workers.inference_worker
+- Gunakan DATABASE_URL yang sama dengan API.
+- Gunakan MRI_STORAGE_BACKEND dan credential storage yang sama.
+- Gunakan AI_MODEL_SOURCE=huggingface jika checkpoint diunduh saat runtime,
+  lalu isi ATTENTION_UNET_REPO_ID, ATTENTION_UNET_FILENAME,
+  YOLO11_REPO_ID, YOLO11_FILENAME, dan HF_TOKEN jika repo private.
+- Worker memasang TensorFlow/Keras serta PyTorch/Ultralytics. Kebutuhan RAM,
+  CPU, disk, dan waktu start jauh lebih besar daripada API.
+
+FRONTEND
+- Root directory: frontend
+- Build command: npm ci && npm run build
+- Output directory: dist
+- Environment variable: VITE_API_BASE_URL=https://alamat-api-anda/api
+- Tambahkan origin frontend HTTPS yang tepat ke ALLOWED_ORIGINS API.
+
+ENVIRONMENT API YANG PENTING
+- ENVIRONMENT=production
+- DATABASE_URL
+- JWT_SECRET_KEY (minimal 64 karakter random disarankan)
+- FRONTEND_URL
+- ALLOWED_ORIGINS
+- MRI_STORAGE_BACKEND=blomp
+- BLOMP_ENDPOINT_URL
+- BLOMP_REGION
+- BLOMP_BUCKET
+- BLOMP_S3_ACCESS_KEY_ID
+- BLOMP_S3_SECRET_ACCESS_KEY
+- BLOMP_OBJECT_PREFIX
+- INFERENCE_WORKER_ENABLED=false
+
+ENVIRONMENT WORKER YANG PENTING
+- ENVIRONMENT=production
+- DATABASE_URL
+- JWT_SECRET_KEY (konsisten dengan API)
+- MRI_STORAGE_BACKEND=blomp
+- credential Blomp yang sama
+- AI_MODEL_SOURCE=huggingface atau local
+- ATTENTION_UNET_REPO_ID / ATTENTION_UNET_FILENAME
+- YOLO11_REPO_ID / YOLO11_FILENAME
+- HF_TOKEN jika dibutuhkan
+- AI_DEVICE=cpu atau cuda
+
+MIGRASI
+Jalankan dari image/backend environment yang memiliki dependency API:
+python -m alembic upgrade head
+
+PENTING
+- Jangan anggap worker dapat berjalan pada free web service 512 MB RAM.
+- Model frameworks dan inference dapat memerlukan RAM beberapa GB, bahkan
+  lebih tinggi tergantung runtime dan ukuran input.
+- Free tier, GPU, persistent disk, outbound bandwidth, dan kartu pembayaran
+  berbeda menurut provider dan dapat berubah. Verifikasi syarat terbaru
+  sebelum memilih provider. Tidak ada jaminan seluruh stack gratis.
+- Jangan expose bucket MRI sebagai public.
+- Jangan menyimpan secret dalam repository atau frontend env VITE_*.
+- Lakukan smoke test API, upload, queue, worker, mask storage, dan retrieval
+  sebelum mengundang examiner.
+- API worker-status hanya membaca heartbeat filesystem lokal container.
+  Endpoint itu bersifat diagnostik dan tidak memonitor PID worker pada
+  container terpisah. Job creation tidak lagi bergantung pada heartbeat lokal.

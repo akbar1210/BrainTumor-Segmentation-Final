@@ -1,0 +1,69 @@
+LAPORAN VALIDASI SOURCE PACKAGE
+
+Tanggal audit: 13 Desember 2026
+Arsip input: BrainTumor-Segmentation-Latest-Fixed.zip
+
+HASIL STRUKTUR ARSIP
+- 258 file
+- 255 file dengan path folder
+- Tidak ada duplicate entry names
+- Struktur backend/, frontend/, model-files/, storage/ terjaga
+- Dua checkpoint model tersedia
+- File .env asli tidak disertakan
+
+VALIDASI YANG BERHASIL
+1. Seluruh 149 file Python setelah perubahan berhasil melewati py_compile.
+2. Alembic heads menampilkan satu head: e8c4f2a91d60.
+3. Fungsi access control examiner diuji langsung:
+   - examiner dapat mengakses data miliknya
+   - examiner ditolak saat mengakses data pemilik lain
+4. Fungsi evaluation_semantic_masks dijalankan pada mask contoh:
+   - Dice/IoU Glioma = 1.0 untuk mask identik
+   - kelas kosong menghasilkan None dengan status both_empty
+   - pixel accuracy = 1.0 untuk mask identik
+5. Checkpoint .keras berhasil dibaca sebagai arsip ZIP; konfigurasi
+   menunjukkan InputLayer batch_shape [None,512,512,3] dan custom layer
+   AttentionGate.
+6. requirements.txt dikonversi dari UTF-16 LE menjadi UTF-8.
+7. DATABASE_URL bare PostgreSQL diuji secara langsung dan dinormalisasi ke
+   dialect postgresql+psycopg agar cocok dengan dependency psycopg v3.
+8. File model dipertahankan tanpa modifikasi; checksum dicatat di changelog.
+
+VALIDASI YANG BELUM BERHASIL / BELUM DAPAT DILAKUKAN
+1. Pytest penuh tidak dapat mulai mengumpulkan test karena lingkungan audit
+   tidak memiliki package pwdlib:
+   ModuleNotFoundError: No module named 'pwdlib'.
+   Saat import aplikasi dilanjutkan dengan stub untuk diagnosis, driver
+   PostgreSQL juga tidak tersedia di lingkungan audit (psycopg/psycopg2).
+   Package pwdlib dan psycopg v3 tercantum pada requirements.
+   Ini bukan hasil test suite yang gagal; test suite belum berjalan.
+2. TensorFlow tidak terpasang pada lingkungan audit.
+3. Ultralytics tidak terpasang pada lingkungan audit.
+4. Karena dua runtime model tidak tersedia, checkpoint belum dijalankan untuk
+   membuktikan inference aktual.
+5. npm ci --offline gagal karena paket Vite tidak ada di cache lokal.
+   Build TypeScript/Vite belum dijalankan. TypeScript compiler dalam mode
+   noResolve mem-parsing file yang diubah tanpa syntax diagnostic, tetapi
+   mengeluarkan error resolusi modul karena node_modules tidak tersedia.
+6. Tidak ada Docker runtime yang tersedia pada lingkungan audit untuk
+   membangun image API dan worker.
+7. Tidak ada koneksi ke database production, bucket Blomp, Hugging Face,
+   atau provider cloud dalam audit ini. Deployment belum dilakukan.
+
+LANGKAH VALIDASI WAJIB DI MESIN PROYEK
+- Install requirements.txt pada backend .venv.
+- Jalankan python -m pytest app/tests -v.
+- Jalankan npm ci dan npm run build pada frontend.
+- Jalankan kedua model dengan satu MRI uji.
+- Periksa mask output: 2D, dimensi sama dengan MRI, label hanya 0,1,2,3.
+- Jalankan inference job end-to-end dan pastikan result_ids terisi.
+- Pastikan mask tersimpan dan dapat diambil kembali dari storage.
+- Uji akses dua akun examiner berbeda dan pastikan data tidak bocor silang.
+- Jalankan migration terhadap database staging terlebih dahulu.
+- Uji Docker build API dan worker pada host yang memiliki Docker.
+
+KESIMPULAN
+Source sudah diperbarui dan validasi statis dasar lulus. Paket ini belum
+boleh dianggap sebagai deployment production tervalidasi sampai seluruh
+langkah runtime, integrasi, keamanan, dan model dijalankan pada environment
+yang sesungguhnya.

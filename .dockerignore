@@ -1,0 +1,59 @@
+
+# Git
+.git
+.gitignore
+
+# Python
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.venv
+**/venv
+
+# Secrets
+.env
+.env.*
+!.env.example
+**/*secret*
+**/*credential*
+
+# Node
+**/node_modules
+**/dist
+**/.vite
+
+# IDE
+.vscode
+.idea
+
+# Temporary files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Local test and development data
+backend/tests
+backend/uploads
+backend/storage
+
+# Local data and patient files
+storage/
+**/storage/
+**/uploads/
+
+# Local environments and caches
+.venv/
+**/.venv/
+.pytest_cache/
+**/.pytest_cache/
+node_modules/
+**/node_modules/
+
+# Environment secrets
+.env
+**/.env
+.env.*
+**/.env.*

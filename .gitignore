@@ -1,0 +1,93 @@
+
+# =====================================
+# FRONTEND
+# =====================================
+
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# =====================================
+# ENVIRONMENT AND SECRETS
+# =====================================
+
+.env
+.env.*
+!.env.example
+
+frontend/.env
+frontend/.env.local
+frontend/.env.production
+
+backend/.env
+
+# =====================================
+# PYTHON
+# =====================================
+
+__pycache__/
+*.py[cod]
+*.pyo
+
+.venv/
+venv/
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# =====================================
+# AI MODEL WEIGHTS
+# =====================================
+
+*.keras
+*.h5
+*.pt
+*.pth
+*.onnx
+
+# Models are fetched from Hugging Face; never commit weight files.
+model-files/
+.cache/huggingface/
+backend/.cache/huggingface/
+
+# =====================================
+# MRI AND PATIENT DATA
+# =====================================
+
+storage/*
+!storage/.gitkeep
+
+# Backend runtime uploads and worker heartbeat are never source files.
+backend/storage/*
+!backend/storage/.gitkeep
+
+# =====================================
+# LOGS
+# =====================================
+
+*.log
+
+# =====================================
+# IDE
+# =====================================
+
+.vscode/
+.idea/
+
+# =====================================
+# OPERATING SYSTEM
+# =====================================
+
+.DS_Store
+Thumbs.db
+
+# Test coverage
+.coverage
+.coverage.*
+htmlcov/
+
+# Legacy frontend backups
+frontend/src/App.jsx.bak
+frontend/src/App.jsx.disabled

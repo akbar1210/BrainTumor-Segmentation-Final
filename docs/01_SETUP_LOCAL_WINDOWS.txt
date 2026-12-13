@@ -1,0 +1,103 @@
+PANDUAN SETUP LOKAL - WINDOWS / POWERSHELL
+
+PRASYARAT
+- Python 3.11
+- Node.js versi yang memenuhi engine Vite pada package-lock
+- PostgreSQL / Neon database
+- PowerShell
+- Visual Studio Code direkomendasikan
+
+1. BUKA PROJECT
+Ekstrak ZIP ke folder proyek, misalnya:
+C:\Users\VICTUS\Projects\BrainTumor-Segmentation
+
+2. BUAT ENVIRONMENT BACKEND
+Buka PowerShell:
+cd C:\Users\VICTUS\Projects\BrainTumor-Segmentation\backend
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+
+Catatan: requirements.txt memasang stack API dan kedua model, sehingga
+ukurannya besar. Jika PowerShell menolak aktivasi, jalankan:
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+Kemudian aktifkan kembali environment.
+
+3. KONFIGURASI BACKEND
+Dari folder backend:
+Copy-Item .env.example .env
+
+Edit backend\.env:
+- DATABASE_URL: PostgreSQL connection string.
+- JWT_SECRET_KEY: secret random yang kuat.
+- ENVIRONMENT=development
+- MRI_STORAGE_BACKEND=local untuk penyimpanan lokal.
+- AI_MODEL_SOURCE=local untuk memakai checkpoint di folder model-files.
+- INFERENCE_WORKER_ENABLED=true untuk worker lokal di dalam proses API.
+
+Jika menggunakan Blomp, isi bucket dan access/secret key. Jangan menaruh
+credential asli pada file yang akan di-commit atau dibagikan.
+
+4. MIGRASI DATABASE
+Dari folder backend dan virtual environment aktif:
+python -m alembic upgrade head
+python -m alembic current
+python -m alembic heads
+
+5. JALANKAN BACKEND
+Dari folder backend:
+python -m uvicorn app.main:app --reload
+
+API lokal:
+http://127.0.0.1:8000
+Health route:
+http://127.0.0.1:8000/api/health/health
+Dokumentasi Swagger development:
+http://127.0.0.1:8000/docs
+
+Jika INFERENCE_WORKER_ENABLED=false, buka terminal backend kedua dan jalankan:
+cd C:\Users\VICTUS\Projects\BrainTumor-Segmentation\backend
+.\.venv\Scripts\Activate.ps1
+python -m app.workers.inference_worker
+
+6. JALANKAN FRONTEND
+Terminal baru:
+cd C:\Users\VICTUS\Projects\BrainTumor-Segmentation\frontend
+npm ci
+Copy-Item .env.example .env
+npm run dev
+
+Pastikan frontend\.env berisi:
+VITE_API_BASE_URL=http://127.0.0.1:8000/api
+
+Buka URL Vite yang ditampilkan terminal (umumnya http://localhost:5173).
+
+7. AKUN ADMIN PERTAMA
+Cara bootstrap:
+- Isi ADMIN_BOOTSTRAP_ENABLED=true
+- Isi ADMIN_INITIAL_EMAIL, ADMIN_INITIAL_FULL_NAME, dan
+  ADMIN_INITIAL_PASSWORD (minimal 12 karakter).
+- Restart backend sekali.
+- Setelah admin berhasil dibuat, ubah ADMIN_BOOTSTRAP_ENABLED=false.
+- Jangan bagikan password admin.
+
+Pendaftaran publik membuat role examiner dan akun aktif. Role tidak dipilih
+oleh pengguna pada form pendaftaran.
+
+8. VALIDASI
+Backend:
+cd backend
+python -m pytest app/tests -v
+
+Frontend:
+cd frontend
+npm run build
+npm run lint
+
+Jika model gagal dimuat, cek:
+- AI_MODEL_SOURCE
+- path model
+- TensorFlow/Keras untuk Attention U-Net
+- PyTorch/Ultralytics untuk YOLO11-Seg
+- error yang dikembalikan endpoint /api/ai/models/status

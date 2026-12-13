@@ -1,0 +1,52 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+RequestedModel = Literal[
+    "attention_unet",
+    "yolo11_seg",
+    "both",
+]
+
+
+class InferenceJobCreate(BaseModel):
+    image_id: UUID
+
+    requested_model: RequestedModel
+
+    confidence: float = Field(
+        default=0.25,
+        ge=0.01,
+        le=1.0,
+    )
+
+    dataset_version_image_id: UUID | None = None
+
+
+class InferenceJobResponse(BaseModel):
+    model_config = ConfigDict(
+        from_attributes=True,
+    )
+
+    id: UUID
+    image_id: UUID
+    created_by_id: UUID | None
+
+    requested_model: str
+    confidence: float | None
+    dataset_version_image_id: UUID | None = None
+
+    status: str
+    progress: int
+    stage: str
+
+    result_ids: list[str] | None
+    error_message: str | None
+
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime

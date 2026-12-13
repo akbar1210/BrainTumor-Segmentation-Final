@@ -1,0 +1,125 @@
+BRAIN TUMOR SEGMENTATION - AUDIT DAN CHANGELOG
+Tanggal paket: 13 Desember 2026
+
+SUMBER
+- Arsip yang diaudit: BrainTumor-Segmentation-Latest-Fixed.zip
+- Arsip memiliki 258 entri, 255 entri memiliki path folder, tidak ada nama
+  arsip duplikat.
+- Folder utama: backend/, frontend/, model-files/, storage/.
+- Dua checkpoint model ditemukan dan dipertahankan.
+
+TEMUAN UTAMA DAN PERBAIKAN
+1. backend/requirements.txt tersimpan sebagai UTF-16 LE dengan BOM.
+   Perbaikan: dikonversi ke UTF-8 tanpa mengubah daftar dependency.
+2. Role examiner belum ada pada model User, access control, endpoint, dan UI.
+   Perbaikan: role examiner ditambahkan. Public registration membuat akun
+   examiner aktif; role tidak diambil dari payload klien.
+3. Data examiner harus terisolasi.
+   Perbaikan: examiner mengikuti aturan owner-scope yang sama dengan
+   researcher untuk pasien, MRI, dataset, inference jobs, eksperimen,
+   segmentasi, dan quality control.
+4. Constraint role database belum memuat examiner.
+   Perbaikan: migration baru e8c4f2a91d60_add_examiner_role.py.
+5. backend/app/services/ai_inference_service.py kosong.
+   Perbaikan: dibuat sebagai facade layanan untuk inference_engine dan
+   endpoint AI diarahkan melalui facade tersebut.
+6. Job inference sebelumnya ditolak jika heartbeat worker lokal tidak online.
+   Heartbeat file lokal tidak dapat dipakai sebagai gate ketika API dan worker
+   berada di container berbeda. Perbaikan: job sekarang masuk ke antrean DB
+   tanpa memerlukan file/PID worker lokal.
+7. Worker belum menulis heartbeat.
+   Perbaikan: worker menulis heartbeat saat mulai, idle, memproses job,
+   dan berhenti; heartbeat diperbarui secara periodik selama inference.
+8. Worker berat tidak boleh berjalan di proses API production.
+   Perbaikan: default worker API dimatikan pada ENVIRONMENT=production;
+   endpoint inference sinkron dan endpoint load model dibatasi pada production.
+9. Dependency runtime dipisah.
+   Ditambahkan requirements-api.txt untuk API ringan dan
+   requirements-ai-worker.txt untuk runtime model. Ditambahkan Dockerfile.worker.
+10. File heartbeat backend/storage/inference_worker_status.json berisi PID
+    dan absolute path dari mesin upload. File runtime ini tidak dibagikan;
+    backend/storage/.gitkeep disediakan dan folder runtime di-ignore Git.
+11. README frontend masih template Vite.
+    Perbaikan: diganti dengan dokumentasi project.
+12. requirements memasang psycopg v3, tetapi URL PostgreSQL tanpa driver
+    membuat SQLAlchemy memilih psycopg2. Perbaikan: DATABASE_URL dengan
+    scheme postgresql:// atau postgres:// dinormalisasi ke
+    postgresql+psycopg://; driver psycopg2 ditolak agar tidak ada mismatch.
+
+FILE BARU
+- README.md
+- backend/Dockerfile.worker
+- backend/storage/.gitkeep
+- backend/requirements-api.txt
+- backend/requirements-ai-worker.txt
+- backend/alembic/versions/e8c4f2a91d60_add_examiner_role.py
+- backend/app/tests/test_worker_status.py
+- PACKAGE_CONTENTS.txt
+- backend/app/services/ai_inference_service.py
+- docs/00_AUDIT_AND_CHANGELOG.txt
+- docs/01_SETUP_LOCAL_WINDOWS.txt
+- docs/02_DEPLOYMENT_CLOUD.txt
+- docs/03_AI_MODELS_AND_INFERENCE.txt
+- docs/04_DATABASE_MIGRATIONS_AND_BACKUP.txt
+- docs/05_SECURITY_PRIVACY_AND_ROLES.txt
+- docs/06_TEST_VALIDATION_REPORT.txt
+- docs/07_ENVIRONMENT_VARIABLES.txt
+
+FILE UTAMA YANG DIUBAH
+- .gitignore
+- backend/requirements.txt
+- backend/.env.example
+- backend/Dockerfile
+- backend/app/main.py
+- backend/app/core/config.py
+- backend/app/api/dependencies.py
+- backend/app/api/routes/auth.py
+- backend/app/api/routes/ai_inference.py
+- backend/app/api/routes/ai_models.py
+- backend/app/api/routes/patients.py
+- backend/app/api/routes/datasets.py
+- backend/app/api/routes/dashboard.py
+- backend/app/api/routes/quality_control.py
+- backend/app/models/user.py
+- backend/app/services/access_control.py
+- backend/app/services/auth.py
+- backend/app/services/quality_control_service.py
+- backend/app/services/experiment_service.py
+- backend/app/services/segmentation_service.py
+- backend/app/services/ai/model_manager.py
+- backend/app/workers/inference_worker.py
+- backend/app/tests/test_auth_endpoints.py
+- backend/app/tests/test_config_security.py
+- backend/app/tests/test_rbac_access_control.py
+- frontend/README.md
+- frontend/src/App.tsx
+- frontend/src/pages/RegisterPage.tsx
+- frontend/src/pages/AdminManagementPage.tsx
+- frontend/src/pages/SegmentationPage.tsx
+- frontend/src/pages/ModelComparisonPage.tsx
+- frontend/src/pages/SegmentationHistoryPage.tsx
+- frontend/src/pages/DashboardOverview.tsx
+- frontend/src/pages/DatasetManagementPage.tsx
+- frontend/src/pages/QualityControlPage.tsx
+- frontend/src/pages/ExperimentManagementPage.tsx
+- frontend/src/pages/MRI2DPreprocessingPage.tsx
+- frontend/src/pages/PatientsPage.tsx
+- frontend/src/services/segmentationApi.ts
+- frontend/src/services/dashboardApi.ts
+- frontend/src/types/admin.ts
+
+MODEL CHECKPOINTS
+- model-files/attention_unet/model.keras
+  Size: 32,774,959 bytes
+  SHA256: 7de4a81c507a76ec578685c1540e07e205fccaa91b5aa0d3a3f5c60503e338ca
+- model-files/yolo11_seg/best.pt
+  Size: 45,169,078 bytes
+  SHA256: b0a094897028b900ce1f4febf2c39f1109a0e95d083fd6400ec41513447dd70a
+
+YANG TIDAK DILAKUKAN
+- Tidak mengubah bobot model.
+- Tidak mengklaim akurasi atau performa model tertentu.
+- Tidak menghapus dataset atau file proyek.
+- Tidak memasukkan .env atau kredensial.
+- Tidak menyatakan deployment cloud berhasil. Deployment tetap memerlukan
+  akun provider, secrets, database, bucket, dan uji layanan nyata.

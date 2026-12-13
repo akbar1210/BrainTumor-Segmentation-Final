@@ -1,0 +1,46 @@
+DATABASE, MIGRATION, DAN BACKUP
+
+DATABASE
+Aplikasi menggunakan PostgreSQL melalui DATABASE_URL.
+Untuk deployment, gunakan connection string provider yang sesuai dan jaga
+credential hanya di environment variable server.
+
+MIGRATION BARU
+Revision: e8c4f2a91d60
+File: backend/alembic/versions/e8c4f2a91d60_add_examiner_role.py
+Parent: a7d2f91c6e40
+Tujuan: memperbarui check constraint users.role agar menerima:
+admin, researcher, examiner, annotator, viewer.
+
+JALANKAN MIGRATION
+Dari backend:
+python -m alembic heads
+python -m alembic current
+python -m alembic upgrade head
+python -m alembic current
+
+BACKUP SEBELUM MIGRATION
+Gunakan fasilitas backup/snapshot dari provider PostgreSQL. Untuk dump manual
+dengan pg_dump (jika tersedia):
+pg_dump --format=custom --no-owner --file=brain_tumor_backup.dump DATABASE_URL
+
+Restore dengan pg_restore ke database target yang sesuai:
+pg_restore --clean --if-exists --no-owner --dbname=TARGET_DATABASE brain_tumor_backup.dump
+
+Jangan jalankan restore di production tanpa rencana pemulihan dan verifikasi.
+
+OBJECT STORAGE
+MRI original dan mask hasil segmentasi disimpan sebagai objek. Backup database
+saja tidak cukup karena database menyimpan metadata/path, bukan seluruh bytes
+MRI dan mask. Aktifkan versioning atau backup bucket sesuai kemampuan provider.
+
+MIGRATION ROLLBACK
+Downgrade migration role akan mengembalikan check constraint tanpa examiner.
+Jika sudah ada akun examiner, downgrade akan gagal saat constraint baru
+diterapkan. Jangan downgrade sebelum mengubah atau mengekspor akun examiner
+yang sudah terdaftar. Jangan menghapus akun secara otomatis.
+
+MIGRATION CHAIN
+Perintah alembic heads pada audit mengembalikan e8c4f2a91d60 sebagai satu head.
+Migration database nyata tetap harus dijalankan dan diverifikasi terhadap
+database yang dipakai deployment.

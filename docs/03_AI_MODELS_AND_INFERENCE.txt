@@ -1,0 +1,73 @@
+KONFIGURASI MODEL DAN ALUR INFERENCE
+
+MODEL 1 - ATTENTION U-NET
+- File: model-files/attention_unet/model.keras
+- Ukuran input: 512 x 512
+- Bentuk input: (batch, 512, 512, 3)
+- Tipe input: float32
+- Normalisasi runtime: RGB float32 dibagi 255.0
+- Output: 4 channel kelas semantik
+- Mapping: 0 Background, 1 Glioma, 2 Meningioma, 3 Pituitary
+- Resize mask ke ukuran MRI asli menggunakan nearest-neighbor.
+
+Checkpoint .keras berisi konfigurasi layer AttentionGate. Model manager
+mengimpor custom layer secara lazy ketika model dimuat. Model runtime tetap
+harus diuji dengan TensorFlow/Keras versi yang sesuai.
+
+MODEL 2 - YOLO11-SEG
+- File: model-files/yolo11_seg/best.pt
+- Task harus segment.
+- Ukuran inferensi: 640.
+- Confidence default: 0.25.
+- Kelas native: 0 Glioma, 1 Meningioma, 2 Pituitary.
+- Mapping ke ID aplikasi: 0->1, 1->2, 2->3.
+- Hasil instance mask digabung menjadi semantic mask 4 label.
+- Metadata instance menyimpan kelas, confidence, area, bounding box, dan mask.
+
+ALUR DATA
+1. User memilih MRI yang boleh diakses berdasarkan owner/assignment.
+2. API memverifikasi hak akses dan keberadaan file.
+3. API membuat inference_jobs dengan status queued.
+4. Worker mengambil job dari PostgreSQL.
+5. Worker membaca MRI dari local storage atau Blomp.
+6. Worker menjalankan model yang diminta.
+7. Worker mengubah output menjadi mask PNG semantic 4 label.
+8. Worker menyimpan mask dan metadata melalui segmentation service.
+9. Job menjadi completed dengan result_ids, atau failed dengan error_message.
+10. Frontend melakukan polling job dan memuat hasil tersimpan.
+
+CATATAN OPERASIONAL
+- API dan worker harus menggunakan database dan object storage yang sama.
+- API production tidak memuat model berat.
+- Job creation tidak bergantung pada PID/heartbeat file lokal.
+- Worker status file hanya diagnostik pada filesystem/container tempat worker
+  berjalan; file tersebut tidak menjadi sumber kebenaran antrean.
+- Jika worker mati, job dapat tetap queued sampai worker kembali. Periksa
+  queued jobs, logs, DB connectivity, storage, dan model repository.
+
+PREPROCESSING
+- Preview research dapat melakukan normalization, contrast, denoise, grayscale,
+  atau resize untuk eksplorasi.
+- Preview Attention U-Net merekonstruksi tensor input model untuk display.
+- Preview YOLO tetap mempertahankan gambar RGB sumber; Ultralytics mengelola
+  letterbox dan normalisasi internal.
+- Jangan mengubah original MRI. Setiap hasil preprocessing harus diperlakukan
+  sebagai artefak turunan dan jangan menggantikan file sumber.
+
+EVALUASI
+- Mask harus 2D integer dengan label 0,1,2,3.
+- Ground truth dan prediction harus memiliki dimensi sama.
+- Metrik dihitung per kelas tumor: Dice, IoU, precision, recall, specificity,
+  Hausdorff distance, dan HD95.
+- Kelas kosong pada kedua mask menghasilkan nilai None untuk Dice/IoU dan
+  distance_status=both_empty; jangan menafsirkannya sebagai skor sempurna.
+- HD dan HD95 menggunakan pixel spacing default (1,1), sehingga satuan
+  default adalah pixel, bukan mm.
+- Untuk hasil jarak dalam mm, berikan pixel_spacing_yx yang benar dari data
+  imaging. Jangan mengasumsikan spacing tersedia bila metadata tidak ada.
+
+PENGECEKAN CHECKPOINT
+- Audit dapat memastikan file ada, ukuran, checksum, dan konfigurasi .keras.
+- Audit lingkungan ini tidak memuat model karena TensorFlow dan Ultralytics
+  tidak terpasang. Status runtime model belum dinyatakan berhasil.
+- Tidak ada klaim akurasi/precision/recall klinis yang dibuat.
