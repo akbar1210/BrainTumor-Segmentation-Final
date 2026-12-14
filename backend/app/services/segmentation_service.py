@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -39,8 +40,6 @@ from app.services.storage_service import (
 # STORAGE CONFIGURATION
 # ============================================================
 
-# Dipertahankan untuk kompatibilitas dengan kode lama.
-# Penyimpanan mask baru menggunakan storage_service.
 SEGMENTATION_STORAGE_DIR = (
     Path(settings.storage_path) / "segmentations"
 )
@@ -48,6 +47,11 @@ SEGMENTATION_STORAGE_DIR = (
 SEGMENTATION_NAMESPACE = "segmentations"
 
 VALID_MASK_LABELS = [0, 1, 2, 3]
+
+VALID_INFERENCE_MODELS = {
+    "attention_unet",
+    "yolo11_seg",
+}
 
 
 # ============================================================
@@ -60,7 +64,7 @@ def decode_and_validate_mask(
     expected_height: int,
 ) -> np.ndarray:
     """
-    Decode PNG Base64 dan validasi dimensi mask.
+    Decode PNG Base64 dan validasi dimensi serta label mask.
 
     Label:
         0 = Background
@@ -70,14 +74,10 @@ def decode_and_validate_mask(
     """
 
     if not encoded:
-        raise ValueError(
-            "Data mask tidak boleh kosong."
-        )
+        raise ValueError("Data mask tidak boleh kosong.")
 
     if expected_width <= 0 or expected_height <= 0:
-        raise ValueError(
-            "Dimensi MRI tidak valid."
-        )
+        raise ValueError("Dimensi MRI tidak valid.")
 
     if encoded.startswith("data:image/"):
         try:
@@ -98,7 +98,6 @@ def decode_and_validate_mask(
             encoded,
             validate=True,
         )
-
     except (binascii.Error, ValueError) as error:
         raise ValueError(
             "Mask Base64 tidak valid."
@@ -106,7 +105,6 @@ def decode_and_validate_mask(
 
     try:
         with Image.open(io.BytesIO(raw)) as image:
-
             if image.format != "PNG":
                 raise ValueError(
                     "Mask harus berformat PNG."
@@ -137,13 +135,9 @@ def decode_and_validate_mask(
             f"MRI: {expected_width}x{expected_height}."
         )
 
-    if not np.isin(
-        mask,
-        VALID_MASK_LABELS,
-    ).all():
+    if not np.isin(mask, VALID_MASK_LABELS).all():
         raise ValueError(
-            "Mask harus menggunakan label kelas "
-            "0, 1, 2, atau 3."
+            "Mask harus menggunakan label kelas 0, 1, 2, atau 3."
         )
 
     return mask
@@ -156,9 +150,6 @@ def decode_and_validate_mask(
 def encode_mask(mask: np.ndarray) -> str:
     """
     Encode array mask menjadi PNG Base64.
-
-    Output:
-        Base64 string tanpa data URI prefix.
     """
 
     if not isinstance(mask, np.ndarray):
@@ -171,10 +162,7 @@ def encode_mask(mask: np.ndarray) -> str:
             "Mask harus berupa array 2D."
         )
 
-    if not np.isin(
-        mask,
-        VALID_MASK_LABELS,
-    ).all():
+    if not np.isin(mask, VALID_MASK_LABELS).all():
         raise ValueError(
             "Mask memiliki label kelas yang tidak valid."
         )
@@ -203,17 +191,8 @@ def encode_mask(mask: np.ndarray) -> str:
 
 def save_mask_file(mask: np.ndarray) -> str:
     """
-    Menyimpan segmentation mask sebagai PNG.
-
-    Storage backend:
-        - local
-        - blomp
-
-    Lokasi penyimpanan ditentukan oleh konfigurasi
-    MRI_STORAGE_BACKEND.
-
-    Returns:
-        URI storage, bukan path filesystem.
+    Simpan segmentation mask sebagai PNG pada storage
+    yang dikonfigurasi melalui storage_service.
     """
 
     if not isinstance(mask, np.ndarray):
@@ -226,13 +205,9 @@ def save_mask_file(mask: np.ndarray) -> str:
             "Mask harus berupa array 2D."
         )
 
-    if not np.isin(
-        mask,
-        VALID_MASK_LABELS,
-    ).all():
+    if not np.isin(mask, VALID_MASK_LABELS).all():
         raise ValueError(
-            "Mask hanya boleh menggunakan label "
-            "0, 1, 2, atau 3."
+            "Mask hanya boleh menggunakan label 0, 1, 2, atau 3."
         )
 
     buffer = io.BytesIO()
@@ -260,13 +235,7 @@ def save_mask_file(mask: np.ndarray) -> str:
 
 def read_mask_file(mask_path: str) -> str:
     """
-    Membaca segmentation mask dari local storage
-    atau Blomp.
-
-    Mendukung:
-        - blomp:// URI
-        - local:// URI
-        - legacy absolute local path
+    Membaca segmentation mask dari local storage atau Blomp.
 
     Returns:
         PNG Base64 tanpa data URI prefix.
@@ -280,10 +249,7 @@ def read_mask_file(mask_path: str) -> str:
     content = read_object_bytes(mask_path)
 
     try:
-        with Image.open(
-            io.BytesIO(content)
-        ) as image:
-
+        with Image.open(io.BytesIO(content)) as image:
             if image.format != "PNG":
                 raise ValueError(
                     "File segmentation mask harus berformat PNG."
@@ -304,13 +270,9 @@ def read_mask_file(mask_path: str) -> str:
             "File segmentation mask tidak dapat dibaca."
         ) from error
 
-    if not np.isin(
-        mask,
-        VALID_MASK_LABELS,
-    ).all():
+    if not np.isin(mask, VALID_MASK_LABELS).all():
         raise ValueError(
-            "File segmentation mask memiliki "
-            "label kelas tidak valid."
+            "File segmentation mask memiliki label kelas tidak valid."
         )
 
     return encode_mask(mask)
@@ -320,10 +282,7 @@ def _delete_mask_file(
     mask_path: str | None,
 ) -> None:
     """
-    Menghapus mask yang baru dibuat ketika
-    transaksi database gagal.
-
-    Mendukung local storage dan Blomp.
+    Hapus file mask baru ketika transaksi database gagal.
 
     Error cleanup tidak boleh menutupi error utama.
     """
@@ -333,9 +292,7 @@ def _delete_mask_file(
 
     try:
         delete_object(mask_path)
-
     except Exception:
-        # Jangan menutupi exception utama dari transaksi.
         pass
 
 
@@ -351,26 +308,14 @@ def attach_dataset_provenance(
     parameters: dict | None,
 ) -> dict:
     """
-    Menambahkan satu sumber dataset yang dipilih
-    secara eksplisit ke parameter hasil segmentasi.
-
-    Jika dataset_version_image_id tidak diberikan,
-    provenance disimpan sebagai None.
-
-    Researcher hanya dapat menggunakan dataset miliknya.
-    Admin dapat menggunakan dataset yang dapat diakses
-    melalui pemeriksaan akses pada route.
+    Tambahkan sumber dataset yang dipilih secara eksplisit
+    ke parameter hasil segmentasi.
     """
 
-    output = copy.deepcopy(
-        parameters or {}
-    )
+    output = copy.deepcopy(parameters or {})
 
     # Jangan menerima provenance buatan frontend.
-    output.pop(
-        "dataset_provenance",
-        None,
-    )
+    output.pop("dataset_provenance", None)
 
     if dataset_version_image_id is None:
         output["dataset_provenance"] = None
@@ -392,10 +337,8 @@ def attach_dataset_provenance(
             Dataset.id == DatasetVersion.dataset_id,
         )
         .where(
-            DatasetVersionImage.id
-            == dataset_version_image_id,
-            DatasetVersionImage.image_id
-            == image_id,
+            DatasetVersionImage.id == dataset_version_image_id,
+            DatasetVersionImage.image_id == image_id,
         )
     ).one_or_none()
 
@@ -416,15 +359,9 @@ def attach_dataset_provenance(
         )
 
     output["dataset_provenance"] = {
-        "dataset_version_image_id": str(
-            snapshot_image.id
-        ),
-        "dataset_version_id": str(
-            version.id
-        ),
-        "dataset_id": str(
-            dataset.id
-        ),
+        "dataset_version_image_id": str(snapshot_image.id),
+        "dataset_version_id": str(version.id),
+        "dataset_id": str(dataset.id),
         "dataset_name": dataset.name,
         "version_number": version.version_number,
         "sha256": snapshot_image.sha256,
@@ -439,27 +376,15 @@ def _preserve_dataset_provenance(
     updated_parameters: dict | None,
 ) -> dict:
     """
-    Mempertahankan provenance ketika hasil segmentasi diedit.
-
-    Provenance tidak dihitung ulang karena hasil segmentasi
-    harus tetap merujuk ke snapshot dataset asalnya.
+    Pertahankan provenance ketika hasil segmentasi diedit.
     """
 
-    output = copy.deepcopy(
-        updated_parameters or {}
-    )
-
+    output = copy.deepcopy(updated_parameters or {})
     previous = previous_parameters or {}
 
-    previous_provenance = previous.get(
-        "dataset_provenance"
-    )
+    previous_provenance = previous.get("dataset_provenance")
 
-    # Abaikan provenance yang dikirim frontend.
-    output.pop(
-        "dataset_provenance",
-        None,
-    )
+    output.pop("dataset_provenance", None)
 
     if previous_provenance is not None:
         output["dataset_provenance"] = copy.deepcopy(
@@ -480,13 +405,7 @@ def _create_version_snapshot(
     user: User,
 ) -> SegmentationVersion:
     """
-    Membuat snapshot permanen dari versi mask.
-
-    Statistik dan parameter disalin agar snapshot
-    tidak bergantung pada perubahan object terbaru.
-
-    Mask snapshot menggunakan URI storage yang sama
-    dengan versi hasil segmentasi saat dibuat.
+    Buat snapshot permanen dari versi mask.
     """
 
     return SegmentationVersion(
@@ -511,10 +430,6 @@ def get_mri_image(
     db: Session,
     image_id,
 ) -> MRIImage | None:
-    """
-    Mengambil MRI image berdasarkan ID.
-    """
-
     return db.scalar(
         select(MRIImage).where(
             MRIImage.id == image_id
@@ -526,13 +441,27 @@ def get_segmentation_result(
     db: Session,
     result_id,
 ) -> SegmentationResult | None:
+    return db.scalar(
+        select(SegmentationResult).where(
+            SegmentationResult.id == result_id
+        )
+    )
+
+
+def get_inference_segmentation(
+    db: Session,
+    inference_job_id: uuid.UUID,
+    model_key: str,
+) -> SegmentationResult | None:
     """
-    Mengambil hasil segmentasi berdasarkan ID.
+    Cari hasil prediction berdasarkan identitas job dan model.
     """
 
     return db.scalar(
         select(SegmentationResult).where(
-            SegmentationResult.id == result_id
+            SegmentationResult.inference_job_id
+            == inference_job_id,
+            SegmentationResult.model_key == model_key,
         )
     )
 
@@ -545,20 +474,54 @@ def create_segmentation(
     db: Session,
     user: User,
     payload: SegmentationCreate,
+    *,
+    inference_job_id: uuid.UUID | None = None,
+    model_key: str | None = None,
 ) -> SegmentationResult:
     """
-    Membuat hasil segmentasi baru sekaligus
-    menyimpan snapshot versi pertama dan provenance dataset.
+    Buat hasil segmentasi dan snapshot versi pertama.
 
-    Proses:
-        1. Validasi MRI.
-        2. Validasi mask.
-        3. Validasi dataset provenance.
-        4. Simpan mask ke object storage.
-        5. Buat SegmentationResult.
-        6. Buat SegmentationVersion.
-        7. Commit transaksi database.
+    Untuk prediksi worker:
+        inference_job_id + model_key menjadi idempotency key.
+
+    Untuk segmentasi manual:
+        kedua argumen identitas harus None.
     """
+
+    # --------------------------------------------------------
+    # 0. Validate idempotency identity
+    # --------------------------------------------------------
+
+    if (inference_job_id is None) != (model_key is None):
+        raise ValueError(
+            "inference_job_id dan model_key harus diberikan bersama."
+        )
+
+    if inference_job_id is not None:
+        if payload.result_type != "prediction":
+            raise ValueError(
+                "Identitas inference job hanya untuk hasil prediction."
+            )
+
+        if model_key not in VALID_INFERENCE_MODELS:
+            raise ValueError(
+                "Model key untuk inference job tidak valid."
+            )
+
+        if payload.model_name != model_key:
+            raise ValueError(
+                "model_key harus sama dengan payload.model_name."
+            )
+
+        # Fast path: reuse result from an earlier attempt.
+        existing_result = get_inference_segmentation(
+            db,
+            inference_job_id,
+            model_key,
+        )
+
+        if existing_result is not None:
+            return existing_result
 
     # --------------------------------------------------------
     # 1. Validate MRI
@@ -608,11 +571,9 @@ def create_segmentation(
     # --------------------------------------------------------
 
     mask_path = save_mask_file(mask)
-
     committed = False
 
     try:
-
         # ----------------------------------------------------
         # 5. Create segmentation result
         # ----------------------------------------------------
@@ -620,6 +581,8 @@ def create_segmentation(
         result = SegmentationResult(
             image_id=mri.id,
             created_by_id=user.id,
+            inference_job_id=inference_job_id,
+            model_key=model_key,
             model_name=payload.model_name,
             result_type=payload.result_type,
             mask_path=mask_path,
@@ -633,8 +596,6 @@ def create_segmentation(
         )
 
         db.add(result)
-
-        # Membuat ID tersedia sebelum membuat snapshot.
         db.flush()
 
         # ----------------------------------------------------
@@ -657,16 +618,35 @@ def create_segmentation(
 
         db.refresh(result)
 
-    except Exception:
+        return result
 
+    except IntegrityError:
+        db.rollback()
+
+        if not committed:
+            _delete_mask_file(mask_path)
+
+        # A concurrent worker may have inserted the same
+        # job-model pair. Reuse only if that exact result exists.
+        if inference_job_id is not None:
+            existing_result = get_inference_segmentation(
+                db,
+                inference_job_id,
+                model_key,
+            )
+
+            if existing_result is not None:
+                return existing_result
+
+        raise
+
+    except Exception:
         db.rollback()
 
         if not committed:
             _delete_mask_file(mask_path)
 
         raise
-
-    return result
 
 
 # ============================================================
@@ -678,10 +658,7 @@ def list_segmentation_results(
     image_id,
 ) -> list[SegmentationResult]:
     """
-    Mengambil seluruh hasil segmentasi untuk satu MRI.
-
-    Urutan:
-        Terbaru ke terlama.
+    Ambil seluruh hasil segmentasi untuk satu MRI.
     """
 
     return list(
@@ -708,25 +685,9 @@ def update_segmentation(
     user: User,
 ) -> SegmentationResult:
     """
-    Memperbarui mask dan menyimpan snapshot versi baru.
+    Perbarui mask dan simpan snapshot versi baru.
 
-    Record dikunci selama transaksi untuk mencegah
-    dua proses update menghasilkan nomor versi sama.
-
-    File mask versi sebelumnya tidak dihapus.
-
-    Dataset provenance asli dipertahankan dan tidak
-    dihitung ulang ketika hasil segmentasi diedit.
-
-    Proses:
-        1. Lock segmentation result.
-        2. Validasi MRI.
-        3. Validasi mask baru.
-        4. Pertahankan dataset provenance.
-        5. Simpan mask baru.
-        6. Update SegmentationResult.
-        7. Buat SegmentationVersion baru.
-        8. Commit transaksi.
+    Identitas inference_job_id dan model_key tidak diubah.
     """
 
     # --------------------------------------------------------
@@ -792,17 +753,14 @@ def update_segmentation(
     # --------------------------------------------------------
 
     new_mask_path = save_mask_file(mask)
-
     committed = False
 
     try:
-
         # ----------------------------------------------------
         # 6. Update segmentation result
         # ----------------------------------------------------
 
         locked_result.mask_path = new_mask_path
-
         locked_result.result_type = "edited"
 
         locked_result.class_statistics = copy.deepcopy(
@@ -810,7 +768,6 @@ def update_segmentation(
         )
 
         locked_result.parameters = updated_parameters
-
         locked_result.version += 1
 
         # ----------------------------------------------------
@@ -833,15 +790,12 @@ def update_segmentation(
 
         db.refresh(locked_result)
 
-    except Exception:
+        return locked_result
 
+    except Exception:
         db.rollback()
 
-        # Hanya hapus file baru jika transaksi gagal.
-        # File versi sebelumnya tetap dipertahankan.
         if not committed:
             _delete_mask_file(new_mask_path)
 
         raise
-
-    return locked_result

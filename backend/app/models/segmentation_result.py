@@ -1,4 +1,3 @@
-
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -10,6 +9,7 @@ from sqlalchemy import (
     JSON,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
@@ -20,6 +20,14 @@ from app.db.base import Base
 
 class SegmentationResult(Base):
     __tablename__ = "segmentation_results"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "inference_job_id",
+            "model_key",
+            name="uq_segmentation_results_job_model",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),
@@ -41,6 +49,19 @@ class SegmentationResult(Base):
         index=True,
     )
 
+    # Idempotency identity for worker-generated predictions.
+    # Both fields remain NULL for manual and legacy results.
+    inference_job_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("inference_jobs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    model_key: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+
     model_name: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
@@ -53,19 +74,16 @@ class SegmentationResult(Base):
         nullable=False,
     )
 
-    # Lokasi mask PNG di storage.
     mask_path: Mapped[str] = mapped_column(
         Text,
         nullable=False,
     )
 
-    # Statistik kelas hasil segmentasi.
     class_statistics: Mapped[dict | None] = mapped_column(
         JSON,
         nullable=True,
     )
 
-    # Metadata tambahan, misalnya ukuran gambar dan class mapping.
     parameters: Mapped[dict | None] = mapped_column(
         JSON,
         nullable=True,

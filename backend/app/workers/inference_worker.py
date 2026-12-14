@@ -1,17 +1,19 @@
+
 import logging
 import signal
-import time
 import threading
+import time
 
 from datetime import datetime, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select, text, update
 
 from app.db.session import SessionLocal
 
 from app.models.inference_job import InferenceJob
 from app.models.mri_image import MRIImage
+from app.models.segmentation_result import SegmentationResult
 from app.models.user import User
 
 from app.schemas.segmentation import SegmentationCreate
@@ -27,22 +29,36 @@ from app.services.ai.worker_status import write_worker_status
 # ============================================================
 
 POLL_INTERVAL_SECONDS = 2
+HEARTBEAT_INTERVAL_SECONDS = 5
+
+LEASE_DURATION_SECONDS = 30
+MAX_JOB_ATTEMPTS = 3
 
 logger = logging.getLogger("inference_worker")
 
 STOP_WORKER = False
 ACTIVE_JOB_ID: str | None = None
-HEARTBEAT_INTERVAL_SECONDS = 5
+
+WORKER_ID = uuid4()
+WORKER_NAME = "inference-worker"
+
+WORKER_STATUS_LOCK = threading.Lock()
+LOST_LEASE_EVENT = threading.Event()
+
+
+# ============================================================
+# EXCEPTIONS
+# ============================================================
+
+class LostJobLeaseError(RuntimeError):
+    """Raised when this worker no longer owns an inference job."""
 
 
 # ============================================================
 # SIGNAL HANDLING
 # ============================================================
 
-def request_shutdown(
-    signum,
-    frame,
-):
+def request_shutdown(signum, frame):
     global STOP_WORKER
 
     logger.info(
@@ -53,12 +69,11 @@ def request_shutdown(
     STOP_WORKER = True
 
 
-# This module can be imported by FastAPI during application startup.
-# Signal handlers can only be registered from Python's main thread.
 try:
     signal.signal(signal.SIGINT, request_shutdown)
     signal.signal(signal.SIGTERM, request_shutdown)
 except ValueError:
+    # Signal registration is only allowed in the main thread.
     pass
 
 
@@ -67,28 +82,116 @@ except ValueError:
 # ============================================================
 
 def utc_now():
+    """
+    Application UTC time.
+
+    Lease ownership checks use PostgreSQL server time instead.
+    """
     return datetime.now(timezone.utc)
 
 
 # ============================================================
-# CLAIM JOB
+# WORKER STATUS
+# ============================================================
+
+def write_status(
+    *,
+    state: str,
+    job_id: str | None = None,
+    error: str | None = None,
+):
+    """
+    Persist worker heartbeat and status.
+    """
+
+    with WORKER_STATUS_LOCK:
+        write_worker_status(
+            state=state,
+            job_id=job_id,
+            error=error,
+            worker_id=WORKER_ID,
+            worker_name=WORKER_NAME,
+        )
+
+
+# ============================================================
+# LEASE EXPIRATION EXPRESSION
+# ============================================================
+
+def lease_expiration_expression():
+    """
+    Use PostgreSQL server time to avoid host clock differences.
+    """
+
+    return (
+        func.now()
+        + text(f"INTERVAL '{LEASE_DURATION_SECONDS} seconds'")
+    )
+
+
+# ============================================================
+# CLAIM NEXT JOB
 # ============================================================
 
 def claim_next_job() -> UUID | None:
     """
-    Mengambil satu queued job secara atomik.
+    Atomically claim either:
 
-    FOR UPDATE SKIP LOCKED mencegah dua worker
-    mengambil job yang sama secara bersamaan.
+    1. A queued job.
+    2. A running job whose lease has expired.
+
+    Jobs that exhausted their retry limit are marked failed.
     """
 
     db = SessionLocal()
 
     try:
+        # ----------------------------------------------------
+        # Mark expired jobs that exhausted retry attempts.
+        # ----------------------------------------------------
+
+        db.execute(
+            update(InferenceJob)
+            .where(
+                InferenceJob.status == "running",
+                InferenceJob.lease_expires_at.is_not(None),
+                InferenceJob.lease_expires_at <= func.now(),
+                InferenceJob.attempt_count >= MAX_JOB_ATTEMPTS,
+            )
+            .values(
+                status="failed",
+                stage="Worker lease expired; retry limit reached",
+                error_message=(
+                    "Worker lease expired and maximum retry "
+                    "attempts were reached."
+                ),
+                completed_at=func.now(),
+                lease_expires_at=None,
+                worker_id=None,
+            )
+        )
+
+        # ----------------------------------------------------
+        # Find queued or recoverable expired jobs.
+        # ----------------------------------------------------
+
         job = db.scalar(
             select(InferenceJob)
             .where(
-                InferenceJob.status == "queued"
+                or_(
+                    InferenceJob.status == "queued",
+                    (
+                        (InferenceJob.status == "running")
+                        & (
+                            InferenceJob.lease_expires_at
+                            <= func.now()
+                        )
+                        & (
+                            InferenceJob.attempt_count
+                            < MAX_JOB_ATTEMPTS
+                        )
+                    ),
+                )
             )
             .order_by(
                 InferenceJob.created_at.asc()
@@ -100,21 +203,37 @@ def claim_next_job() -> UUID | None:
         )
 
         if job is None:
+            db.commit()
             return None
 
+        # ----------------------------------------------------
+        # Assign ownership and renew lease.
+        # ----------------------------------------------------
+
         job.status = "running"
+        job.worker_id = WORKER_ID
+        job.lease_expires_at = lease_expiration_expression()
+
+        job.attempt_count += 1
+
         job.progress = 1
         job.stage = "Preparing inference"
-        job.started_at = utc_now()
+
+        job.started_at = func.now()
+        job.completed_at = None
         job.error_message = None
 
         db.commit()
 
         job_id = job.id
+        attempt_count = job.attempt_count
 
         logger.info(
-            "Claimed inference job %s",
+            "Worker %s claimed job %s (attempt %s/%s)",
+            WORKER_ID,
             job_id,
+            attempt_count,
+            MAX_JOB_ATTEMPTS,
         )
 
         return job_id
@@ -124,6 +243,50 @@ def claim_next_job() -> UUID | None:
 
         logger.exception(
             "Failed to claim inference job."
+        )
+
+        raise
+
+    finally:
+        db.close()
+
+
+# ============================================================
+# RENEW JOB LEASE
+# ============================================================
+
+def renew_job_lease(job_id: UUID) -> bool:
+    """
+    Extend the lease only if this worker still owns
+    a running job and its current lease has not expired.
+    """
+
+    db = SessionLocal()
+
+    try:
+        result = db.execute(
+            update(InferenceJob)
+            .where(
+                InferenceJob.id == job_id,
+                InferenceJob.worker_id == WORKER_ID,
+                InferenceJob.status == "running",
+                InferenceJob.lease_expires_at > func.now(),
+            )
+            .values(
+                lease_expires_at=lease_expiration_expression(),
+            )
+        )
+
+        db.commit()
+
+        return result.rowcount == 1
+
+    except Exception:
+        db.rollback()
+
+        logger.exception(
+            "Failed to renew lease for job %s",
+            job_id,
         )
 
         raise
@@ -145,21 +308,33 @@ def update_job(
     result_ids: list[str] | None = None,
     error_message: str | None = None,
     completed: bool = False,
-):
+) -> bool:
+    """
+    Update a job only when this worker still owns
+    a valid lease according to PostgreSQL server time.
+    """
+
     db = SessionLocal()
 
     try:
-        job = db.get(
-            InferenceJob,
-            job_id,
+        job = db.scalar(
+            select(InferenceJob)
+            .where(
+                InferenceJob.id == job_id,
+                InferenceJob.worker_id == WORKER_ID,
+                InferenceJob.status == "running",
+                InferenceJob.lease_expires_at > func.now(),
+            )
+            .with_for_update()
         )
 
         if job is None:
-            logger.error(
-                "Inference job %s no longer exists.",
+            logger.warning(
+                "Job %s is missing, expired, or no longer owned.",
                 job_id,
             )
-            return
+            db.rollback()
+            return False
 
         if progress is not None:
             job.progress = max(
@@ -170,19 +345,25 @@ def update_job(
         if stage is not None:
             job.stage = stage
 
-        if status_value is not None:
-            job.status = status_value
-
         if result_ids is not None:
             job.result_ids = list(result_ids)
 
         if error_message is not None:
             job.error_message = error_message[:4000]
 
+        if status_value is not None:
+            job.status = status_value
+
         if completed:
-            job.completed_at = utc_now()
+            job.completed_at = func.now()
+            job.lease_expires_at = None
+        else:
+            # Progress updates also renew the lease.
+            job.lease_expires_at = lease_expiration_expression()
 
         db.commit()
+
+        return True
 
     except Exception:
         db.rollback()
@@ -199,14 +380,48 @@ def update_job(
 
 
 # ============================================================
+# REQUIRE VALID JOB OWNERSHIP
+# ============================================================
+
+def require_job_lease(job_id: UUID):
+    """
+    Stop processing immediately when ownership is lost.
+    Uses PostgreSQL server time for lease validation.
+    """
+
+    if LOST_LEASE_EVENT.is_set():
+        raise LostJobLeaseError(
+            f"Worker lost lease for job {job_id}."
+        )
+
+    db = SessionLocal()
+
+    try:
+        valid_job = db.scalar(
+            select(InferenceJob.id).where(
+                InferenceJob.id == job_id,
+                InferenceJob.worker_id == WORKER_ID,
+                InferenceJob.status == "running",
+                InferenceJob.lease_expires_at > func.now(),
+            )
+        )
+
+        if valid_job is None:
+            raise LostJobLeaseError(
+                f"Worker no longer owns job {job_id}."
+            )
+
+    finally:
+        db.close()
+
+
+# ============================================================
 # LOAD REQUIRED MODEL
 # ============================================================
 
-def ensure_model_loaded(
-    model_name: str,
-):
+def ensure_model_loaded(model_name: str):
     """
-    Model dimuat di proses worker, bukan di request API.
+    Load models inside the worker process.
     """
 
     if model_name == "attention_unet":
@@ -231,10 +446,29 @@ def ensure_model_loaded(
         error = model_info.get("error")
 
         raise RuntimeError(
-            error or (
-                f"Gagal memuat model {model_name}."
-            )
+            error or f"Failed to load model {model_name}."
         )
+
+
+# ============================================================
+# EXISTING RESULT LOOKUP
+# ============================================================
+
+def find_existing_segmentation(
+    db,
+    job_id: UUID,
+    model_name: str,
+) -> SegmentationResult | None:
+    """
+    Find an already persisted result for this job-model pair.
+    """
+
+    return db.scalar(
+        select(SegmentationResult).where(
+            SegmentationResult.inference_job_id == job_id,
+            SegmentationResult.model_key == model_name,
+        )
+    )
 
 
 # ============================================================
@@ -251,13 +485,41 @@ def run_single_model(
     confidence: float,
 ) -> str:
     """
-    Menjalankan model dan menyimpan hasilnya.
+    Execute one model and persist its result idempotently.
 
-    Returns:
-        SegmentationResult ID.
+    If a previous worker already saved this job-model result,
+    reuse it instead of running inference again.
     """
 
+    require_job_lease(job.id)
+
+    # --------------------------------------------------------
+    # 1. Recover previously saved result
+    # --------------------------------------------------------
+
+    existing_result = find_existing_segmentation(
+        db,
+        job.id,
+        model_name,
+    )
+
+    if existing_result is not None:
+        logger.info(
+            "Reusing existing segmentation %s for job %s (%s)",
+            existing_result.id,
+            job.id,
+            model_name,
+        )
+
+        return str(existing_result.id)
+
+    # --------------------------------------------------------
+    # 2. Load model and run inference
+    # --------------------------------------------------------
+
     ensure_model_loaded(model_name)
+
+    require_job_lease(job.id)
 
     result = run_inference(
         file_path=mri.file_path,
@@ -265,24 +527,22 @@ def run_single_model(
         confidence=confidence,
     )
 
+    require_job_lease(job.id)
+
     mask = result.get("mask")
 
     if not isinstance(mask, dict):
         raise RuntimeError(
-            "Output model tidak memiliki data mask."
+            "Model output does not contain mask data."
         )
 
     mask_base64 = mask.get("data")
 
     if not mask_base64:
         raise RuntimeError(
-            "Model menghasilkan mask kosong."
+            "Model generated an empty mask."
         )
 
-    # Attention U-Net returns `classes`, while the YOLO adapter
-    # returns `class_statistics`. Normalize both into the same
-    # persisted schema so the Model Performance panel can render
-    # statistics for either model.
     class_statistics = {
         "classes": result.get(
             "classes",
@@ -292,7 +552,9 @@ def run_single_model(
             "detected_classes",
             [],
         ),
-        "instance_count": len(result.get("instances", [])),
+        "instance_count": len(
+            result.get("instances", [])
+        ),
     }
 
     parameters = {
@@ -345,14 +607,22 @@ def run_single_model(
         ),
     )
 
+    require_job_lease(job.id)
+
+    # --------------------------------------------------------
+    # 3. Persist with database-enforced idempotency
+    # --------------------------------------------------------
+
     segmentation = create_segmentation(
         db=db,
         user=user,
         payload=payload,
+        inference_job_id=job.id,
+        model_key=model_name,
     )
 
     logger.info(
-        "Segmentation saved: %s (%s)",
+        "Segmentation saved or reused: %s (%s)",
         segmentation.id,
         model_name,
     )
@@ -364,11 +634,9 @@ def run_single_model(
 # PROCESS JOB
 # ============================================================
 
-def process_job(
-    job_id: UUID,
-):
+def process_job(job_id: UUID):
     """
-    Menjalankan satu inference job.
+    Execute one inference job.
     """
 
     db = SessionLocal()
@@ -386,12 +654,17 @@ def process_job(
             )
             return
 
-        if job.status != "running":
+        if (
+            job.status != "running"
+            or job.worker_id != WORKER_ID
+        ):
             logger.warning(
-                "Job %s is not running.",
+                "Worker does not own job %s.",
                 job_id,
             )
             return
+
+        require_job_lease(job_id)
 
         mri = db.get(
             MRIImage,
@@ -400,12 +673,12 @@ def process_job(
 
         if mri is None:
             raise RuntimeError(
-                "MRI image tidak ditemukan."
+                "MRI image not found."
             )
 
         if job.created_by_id is None:
             raise RuntimeError(
-                "Pemilik inference job sudah tidak tersedia."
+                "Inference job owner is unavailable."
             )
 
         user = db.get(
@@ -415,15 +688,24 @@ def process_job(
 
         if user is None:
             raise RuntimeError(
-                "Pengguna pembuat job tidak ditemukan."
+                "Inference job creator not found."
             )
 
         if not user.is_active:
             raise RuntimeError(
-                "Akun pengguna tidak aktif."
+                "User account is inactive."
             )
 
         requested_model = job.requested_model
+
+        if requested_model not in {
+            "attention_unet",
+            "yolo11_seg",
+            "both",
+        }:
+            raise ValueError(
+                f"Unsupported requested model: {requested_model}"
+            )
 
         confidence = (
             job.confidence
@@ -431,7 +713,47 @@ def process_job(
             else 0.25
         )
 
-        result_ids = []
+        # ----------------------------------------------------
+        # Recover all existing results before running models.
+        # ----------------------------------------------------
+
+        result_ids: list[str] = []
+
+        if requested_model in {
+            "attention_unet",
+            "both",
+        }:
+            existing = find_existing_segmentation(
+                db,
+                job_id,
+                "attention_unet",
+            )
+
+            if existing is not None:
+                result_ids.append(str(existing.id))
+
+        if requested_model in {
+            "yolo11_seg",
+            "both",
+        }:
+            existing = find_existing_segmentation(
+                db,
+                job_id,
+                "yolo11_seg",
+            )
+
+            if existing is not None:
+                result_ids.append(str(existing.id))
+
+        if result_ids:
+            if not update_job(
+                job_id,
+                stage="Recovering previously saved results",
+                result_ids=result_ids,
+            ):
+                raise LostJobLeaseError(
+                    "Could not update recovered result IDs."
+                )
 
         # ----------------------------------------------------
         # ATTENTION U-NET
@@ -442,11 +764,17 @@ def process_job(
             "both",
         }:
 
-            update_job(
+            require_job_lease(job_id)
+
+            if not update_job(
                 job_id,
                 progress=10,
                 stage="Running Attention U-Net",
-            )
+                result_ids=result_ids,
+            ):
+                raise LostJobLeaseError(
+                    "Could not update Attention U-Net stage."
+                )
 
             result_id = run_single_model(
                 db=db,
@@ -457,14 +785,22 @@ def process_job(
                 confidence=confidence,
             )
 
-            result_ids.append(result_id)
+            if result_id not in result_ids:
+                result_ids.append(result_id)
 
-            update_job(
+            if not update_job(
                 job_id,
-                progress=50 if requested_model == "both" else 90,
+                progress=(
+                    50
+                    if requested_model == "both"
+                    else 90
+                ),
                 stage="Attention U-Net completed",
                 result_ids=result_ids,
-            )
+            ):
+                raise LostJobLeaseError(
+                    "Lost ownership after Attention U-Net."
+                )
 
         # ----------------------------------------------------
         # YOLO11-SEG
@@ -475,12 +811,21 @@ def process_job(
             "both",
         }:
 
-            update_job(
+            require_job_lease(job_id)
+
+            if not update_job(
                 job_id,
-                progress=55 if requested_model == "both" else 10,
+                progress=(
+                    55
+                    if requested_model == "both"
+                    else 10
+                ),
                 stage="Running YOLO11-Seg",
                 result_ids=result_ids,
-            )
+            ):
+                raise LostJobLeaseError(
+                    "Could not update YOLO11-Seg stage."
+                )
 
             result_id = run_single_model(
                 db=db,
@@ -491,49 +836,66 @@ def process_job(
                 confidence=confidence,
             )
 
-            result_ids.append(result_id)
+            if result_id not in result_ids:
+                result_ids.append(result_id)
 
-            update_job(
+            if not update_job(
                 job_id,
                 progress=90,
                 stage="YOLO11-Seg completed",
                 result_ids=result_ids,
-            )
+            ):
+                raise LostJobLeaseError(
+                    "Lost ownership after YOLO11-Seg."
+                )
 
         # ----------------------------------------------------
         # COMPLETED
         # ----------------------------------------------------
 
-        update_job(
+        if not update_job(
             job_id,
             progress=100,
             stage="Inference completed",
             status_value="completed",
             result_ids=result_ids,
             completed=True,
-        )
+        ):
+            raise LostJobLeaseError(
+                "Could not complete job because ownership was lost."
+            )
 
         logger.info(
             "Inference job completed: %s",
             job_id,
         )
 
-    except Exception as error:
+    except LostJobLeaseError:
+        logger.warning(
+            "Stopping job %s because its lease was lost.",
+            job_id,
+        )
 
+    except Exception as error:
         logger.exception(
             "Inference job failed: %s",
             job_id,
         )
 
         try:
-            update_job(
+            if not update_job(
                 job_id,
                 progress=100,
                 stage="Inference failed",
                 status_value="failed",
                 error_message=str(error),
                 completed=True,
-            )
+            ):
+                logger.warning(
+                    "Could not mark job %s as failed: "
+                    "worker no longer owns it.",
+                    job_id,
+                )
 
         except Exception:
             logger.exception(
@@ -546,77 +908,169 @@ def process_job(
 
 
 # ============================================================
-# WORKER LOOP
+# HEARTBEAT LOOP
 # ============================================================
 
-def _heartbeat_loop(stop_event: threading.Event) -> None:
-    """Refresh the local worker heartbeat while long inference runs."""
-    while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
-        try:
-            write_worker_status(
-                state="running" if ACTIVE_JOB_ID else "idle",
-                job_id=ACTIVE_JOB_ID,
-            )
-        except Exception:
-            logger.exception("Could not refresh worker heartbeat.")
+def _heartbeat_loop(
+    stop_event: threading.Event,
+) -> None:
+    """
+    Refresh worker heartbeat and active job lease.
+    """
 
+    while not stop_event.wait(
+        HEARTBEAT_INTERVAL_SECONDS
+    ):
+
+        current_job_id = ACTIVE_JOB_ID
+
+        try:
+            if current_job_id:
+                job_uuid = UUID(current_job_id)
+
+                renewed = renew_job_lease(job_uuid)
+
+                if not renewed:
+                    LOST_LEASE_EVENT.set()
+
+                    logger.error(
+                        "Worker lost lease for job %s.",
+                        current_job_id,
+                    )
+
+                    write_status(
+                        state="error",
+                        job_id=current_job_id,
+                        error="Inference job lease lost.",
+                    )
+
+                    continue
+
+            write_status(
+                state=(
+                    "running"
+                    if current_job_id
+                    else "idle"
+                ),
+                job_id=current_job_id,
+            )
+
+        except Exception:
+            logger.exception(
+                "Could not refresh worker heartbeat or job lease."
+            )
+
+            # If the lease cannot be renewed, stop trusting ownership.
+            if current_job_id:
+                LOST_LEASE_EVENT.set()
+
+
+# ============================================================
+# WORKER LOOP
+# ============================================================
 
 def run_worker():
     global ACTIVE_JOB_ID
 
     logger.info(
-        "BrainTumor-Segmentation inference worker started."
+        "BrainTumor-Segmentation inference worker started. "
+        "Worker ID: %s",
+        WORKER_ID,
     )
-    write_worker_status(state="idle")
+
+    write_status(
+        state="starting",
+    )
 
     heartbeat_stop = threading.Event()
+
     heartbeat_thread = threading.Thread(
         target=_heartbeat_loop,
         args=(heartbeat_stop,),
         name="brain-tumor-worker-heartbeat",
         daemon=True,
     )
+
     heartbeat_thread.start()
 
     try:
+        write_status(
+            state="idle",
+        )
+
         while not STOP_WORKER:
+
             try:
+                LOST_LEASE_EVENT.clear()
+
                 job_id = claim_next_job()
 
                 if job_id is None:
-                    time.sleep(POLL_INTERVAL_SECONDS)
+                    time.sleep(
+                        POLL_INTERVAL_SECONDS
+                    )
                     continue
 
                 ACTIVE_JOB_ID = str(job_id)
-                write_worker_status(
+
+                write_status(
                     state="running",
                     job_id=ACTIVE_JOB_ID,
                 )
 
                 try:
                     process_job(job_id)
+
                 finally:
                     ACTIVE_JOB_ID = None
-                    write_worker_status(state="idle")
+                    LOST_LEASE_EVENT.clear()
+
+                    write_status(
+                        state="idle",
+                    )
 
             except Exception as error:
-                logger.exception("Worker loop error.")
+                logger.exception(
+                    "Worker loop error."
+                )
+
                 try:
-                    write_worker_status(
+                    write_status(
                         state="error",
                         error=str(error)[:1000],
                     )
+
                 except Exception:
-                    logger.exception("Could not write worker heartbeat.")
-                time.sleep(POLL_INTERVAL_SECONDS)
+                    logger.exception(
+                        "Could not write worker heartbeat."
+                    )
+
+                time.sleep(
+                    POLL_INTERVAL_SECONDS
+                )
+
     finally:
         ACTIVE_JOB_ID = None
+
         heartbeat_stop.set()
-        heartbeat_thread.join(timeout=10)
-        write_worker_status(state="stopped")
+
+        heartbeat_thread.join(
+            timeout=10,
+        )
+
+        try:
+            write_status(
+                state="stopped",
+            )
+
+        except Exception:
+            logger.exception(
+                "Could not write final worker status."
+            )
 
     logger.info(
-        "Inference worker stopped."
+        "Inference worker stopped. Worker ID: %s",
+        WORKER_ID,
     )
 
 
@@ -625,7 +1079,6 @@ def run_worker():
 # ============================================================
 
 if __name__ == "__main__":
-
     logging.basicConfig(
         level=logging.INFO,
         format=(

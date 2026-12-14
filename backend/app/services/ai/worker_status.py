@@ -1,102 +1,192 @@
-import json
+
 import os
-import tempfile
+import socket
 from datetime import datetime, timezone
+from uuid import UUID
 
-from app.core.config import settings
+from sqlalchemy import select
+
+from app.db.session import SessionLocal
+from app.models.worker_instance import WorkerInstance
 
 
-STATUS_PATH = settings.storage_path.parent / "inference_worker_status.json"
+DEFAULT_STALE_AFTER_SECONDS = 20
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_uuid(value: str | UUID | None) -> UUID | None:
+    if value is None:
+        return None
+
+    if isinstance(value, UUID):
+        return value
+
+    try:
+        return UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def write_worker_status(
     *,
     state: str,
-    job_id: str | None = None,
+    job_id: str | UUID | None = None,
     error: str | None = None,
     models: dict | None = None,
+    worker_id: UUID | None = None,
+    worker_name: str = "inference-worker",
 ) -> None:
-    """Atomically write worker heartbeat to the shared local filesystem."""
-    STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "pid": os.getpid(),
-        "state": state,
-        "job_id": job_id,
-        "error": error,
-        "models": models or {},
-        "updated_at": _utc_now(),
-    }
-    fd, temporary_path = tempfile.mkstemp(
-        prefix="worker-status-",
-        suffix=".tmp",
-        dir=str(STATUS_PATH.parent),
-    )
+    """Persist worker heartbeat in the shared database."""
+    if state not in {
+        "starting",
+        "idle",
+        "running",
+        "error",
+        "stopped",
+    }:
+        raise ValueError(f"Invalid worker state: {state}")
+
+    db = SessionLocal()
+
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream)
-        os.replace(temporary_path, STATUS_PATH)
+        now = _utc_now()
+
+        if worker_id is None:
+            raise ValueError("worker_id is required for database heartbeat")
+
+        worker = db.get(WorkerInstance, worker_id)
+
+        if worker is None:
+            worker = WorkerInstance(
+                id=worker_id,
+                worker_name=worker_name,
+                hostname=socket.gethostname(),
+                process_id=os.getpid(),
+                status=state,
+                active_job_id=_parse_uuid(job_id),
+                last_heartbeat_at=now,
+                started_at=now,
+                error_message=error,
+                model_status=models or {},
+                stopped_at=now if state == "stopped" else None,
+            )
+            db.add(worker)
+        else:
+            worker.status = state
+            worker.active_job_id = _parse_uuid(job_id)
+            worker.last_heartbeat_at = now
+            worker.error_message = error
+            worker.model_status = models or {}
+
+            if state == "stopped":
+                worker.stopped_at = now
+            else:
+                worker.stopped_at = None
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
     finally:
-        if os.path.exists(temporary_path):
-            os.unlink(temporary_path)
+        db.close()
 
 
-def read_worker_status(stale_after_seconds: int = 20) -> dict:
-    """Return online/offline status; stale heartbeat is never called online."""
-    if not STATUS_PATH.is_file():
-        return {
-            "online": False,
-            "state": "offline",
-            "job_id": None,
-            "pid": None,
-            "updated_at": None,
-            "message": "Inference worker belum mengirim heartbeat.",
-        }
+def read_worker_status(
+    stale_after_seconds: int = DEFAULT_STALE_AFTER_SECONDS,
+) -> dict:
+    """Read globally visible worker status from the shared database."""
+    db = SessionLocal()
 
     try:
-        with STATUS_PATH.open("r", encoding="utf-8") as stream:
-            payload = json.load(stream)
-        timestamp = datetime.fromisoformat(
-            str(payload["updated_at"]).replace("Z", "+00:00")
-        )
-        age = (
-            datetime.now(timezone.utc) - timestamp.astimezone(timezone.utc)
-        ).total_seconds()
-        pid = int(payload["pid"])
-        process_alive = _is_process_alive(pid)
-        online = age <= stale_after_seconds and process_alive
+        workers = db.scalars(
+            select(WorkerInstance).order_by(
+                WorkerInstance.last_heartbeat_at.desc()
+            )
+        ).all()
+
+        now = _utc_now()
+        worker_data = []
+
+        for worker in workers:
+            heartbeat = worker.last_heartbeat_at
+
+            if heartbeat.tzinfo is None:
+                heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+
+            age = max(
+                0,
+                (now - heartbeat.astimezone(timezone.utc)).total_seconds(),
+            )
+
+            online = (
+                age <= stale_after_seconds
+                and worker.status != "stopped"
+            )
+
+            worker_data.append({
+                "worker_id": str(worker.id),
+                "worker_name": worker.worker_name,
+                "hostname": worker.hostname,
+                "pid": worker.process_id,
+                "online": online,
+                "state": worker.status if online else "offline",
+                "job_id": (
+                    str(worker.active_job_id)
+                    if online and worker.active_job_id
+                    else None
+                ),
+                "updated_at": heartbeat.isoformat(),
+                "heartbeat_age_seconds": round(age, 2),
+                "stopped_at": (
+                    worker.stopped_at.isoformat()
+                    if worker.stopped_at
+                    else None
+                ),
+                "error": worker.error_message,
+                "models": worker.model_status or {},
+            })
+
+        active_workers = [
+            worker for worker in worker_data if worker["online"]
+        ]
+
+        latest = active_workers[0] if active_workers else None
+
         return {
-            "online": online,
-            "state": payload.get("state", "unknown") if online else "offline",
-            "job_id": payload.get("job_id") if online else None,
-            "pid": pid if online else None,
-            "updated_at": payload.get("updated_at"),
-            "heartbeat_age_seconds": max(0, round(age, 2)),
-            "error": payload.get("error"),
-            "models": payload.get("models", {}),
+            "online": bool(active_workers),
+            "state": latest["state"] if latest else "offline",
+            "job_id": latest["job_id"] if latest else None,
+            "pid": latest["pid"] if latest else None,
+            "updated_at": latest["updated_at"] if latest else None,
+            "heartbeat_age_seconds": (
+                latest["heartbeat_age_seconds"] if latest else None
+            ),
+            "error": latest["error"] if latest else None,
+            "models": latest["models"] if latest else {},
+            "workers": worker_data,
+            "worker_count": len(active_workers),
             "message": (
                 "Inference worker aktif."
-                if online
-                else "Heartbeat worker kedaluwarsa."
+                if active_workers
+                else "Tidak ada inference worker mengirim heartbeat aktif."
             ),
         }
+
     except Exception as error:
+        db.rollback()
         return {
             "online": False,
             "state": "unknown",
             "job_id": None,
             "pid": None,
             "updated_at": None,
+            "workers": [],
+            "worker_count": 0,
             "message": f"Status worker tidak dapat dibaca: {error}",
         }
-
-
-def _is_process_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    finally:
+        db.close()

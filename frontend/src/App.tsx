@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -60,26 +62,24 @@ import {
 
 import ProtectedRoute from "./routes/ProtectedRoute";
 
-import BackendLoginPage from "./pages/LoginPage";
-import BackendRegisterPage from "./pages/RegisterPage";
-import ActualNotFoundPage from "./pages/NotFoundPage";
-import SegmentationWorkspacePage from "./pages/SegmentationPage";
-import ModelComparisonPage from "./pages/ModelComparisonPage";
-import SegmentationHistoryPage from "./pages/SegmentationHistoryPage";
-import QualityControlPage from "./pages/QualityControlPage";
-import AnalyticsPage from "./pages/AnalyticsPage";
-import ReportPage from "./pages/ReportPage";
-import AdminManagementPage from "./pages/AdminManagementPage";
-import AuditTrailPage from "./pages/AuditTrailPage";
-import SystemMonitoringPage from "./pages/SystemMonitoringPage";
-import ModelRegistryPage from "./pages/ModelRegistryPage";
-import SettingsPage from "./pages/SettingsPage";
-import ProfilePage from "./pages/ProfilePage";
-import MRI2DPreprocessingPage from "./pages/MRI2DPreprocessingPage";
-
+const BackendLoginPage = lazy(() => import("./pages/LoginPage"));
+const BackendRegisterPage = lazy(() => import("./pages/RegisterPage"));
+const ActualNotFoundPage = lazy(() => import("./pages/NotFoundPage"));
+const SegmentationWorkspacePage = lazy(() => import("./pages/SegmentationPage"));
+const ModelComparisonPage = lazy(() => import("./pages/ModelComparisonPage"));
+const SegmentationHistoryPage = lazy(() => import("./pages/SegmentationHistoryPage"));
+const QualityControlPage = lazy(() => import("./pages/QualityControlPage"));
+const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
+const ReportPage = lazy(() => import("./pages/ReportPage"));
+const AdminManagementPage = lazy(() => import("./pages/AdminManagementPage"));
+const AuditTrailPage = lazy(() => import("./pages/AuditTrailPage"));
+const SystemMonitoringPage = lazy(() => import("./pages/SystemMonitoringPage"));
+const ModelRegistryPage = lazy(() => import("./pages/ModelRegistryPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
+const MRI2DPreprocessingPage = lazy(() => import("./pages/MRI2DPreprocessingPage"));
 // STAGE 26: EXPERIMENT TRACKING
-import ExperimentManagementPage from "./pages/ExperimentManagementPage";
-
+const ExperimentManagementPage = lazy(() => import("./pages/ExperimentManagementPage"));
 import { useAuth } from "./context/AuthContext";
 
 import {
@@ -98,8 +98,7 @@ import type {
 
 import "./App.css";
 import "./medical-theme.css";
-import RefinementPage from "./pages/RefinementPage";
-
+const RefinementPage = lazy(() => import("./pages/RefinementPage"));
 /* ------------------------------------------------------------------ */
 /* TYPES                                                              */
 /* ------------------------------------------------------------------ */
@@ -252,7 +251,18 @@ const ADMIN_PATHS = [
 
 export default function App() {
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div
+          className="flex min-h-[40vh] items-center justify-center px-6 text-sm text-slate-500"
+          role="status"
+          aria-live="polite"
+        >
+          Loading page...
+        </div>
+      }
+    >
+      <Routes>
       {/* PUBLIC ROUTES */}
 
       <Route
@@ -414,7 +424,8 @@ export default function App() {
         path="*"
         element={<ActualNotFoundPage />}
       />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 

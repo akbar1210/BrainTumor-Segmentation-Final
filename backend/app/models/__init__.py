@@ -20,6 +20,7 @@ from app.models.dataset_version_image import DatasetVersionImage
 from app.models.experiment import Experiment, ExperimentRun
 from app.models.revoked_token import RevokedToken
 from app.models.inference_job import InferenceJob
+from app.models.worker_instance import WorkerInstance
 
 __all__ = [
     "User",
@@ -43,4 +44,5 @@ __all__ = [
     "ExperimentRun",
     "RevokedToken",
     "InferenceJob",
+    "WorkerInstance",
 ]

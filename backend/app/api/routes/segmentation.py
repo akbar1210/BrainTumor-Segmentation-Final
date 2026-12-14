@@ -1,3 +1,4 @@
+
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -6,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
 from app.db.session import get_db
+
 from app.models.user import User
 from app.models.segmentation_version import SegmentationVersion
 
@@ -27,6 +29,7 @@ from app.services.segmentation_service import (
     read_mask_file,
     update_segmentation,
 )
+
 from app.services.storage_service import delete_object
 
 
@@ -153,11 +156,15 @@ def get_result_detail(
             detail=str(error),
         ) from error
 
-    response = SegmentationDetailResponse.model_validate(result)
+    # Validasi data ORM menggunakan schema dasar.
+    # SegmentationResponse tidak membutuhkan mask_png_base64.
+    base_response = SegmentationResponse.model_validate(result)
 
-    return response.model_copy(
-        update={"mask_png_base64": mask}
-    )
+    # Gabungkan seluruh field dasar dengan mask yang dibaca dari storage.
+    response_data = base_response.model_dump()
+    response_data["mask_png_base64"] = mask
+
+    return SegmentationDetailResponse(**response_data)
 
 
 @router.put(
@@ -206,8 +213,8 @@ def delete_result(
 ):
     """Delete a segmentation record and all of its stored mask versions.
 
-    Admin, researcher, and examiner users have manage permission. Evaluation
-    snapshots are retained because the evaluation FK uses SET NULL.
+    Admin, researcher, and examiner users have manage permission.
+    Evaluation snapshots are retained because the evaluation FK uses SET NULL.
     """
 
     result = require_segmentation_access(
@@ -224,27 +231,33 @@ def delete_result(
             )
         ).all()
 
-        # Kumpulkan semua path mask (hasil utama + semua versi)
+        # Kumpulkan path mask utama dan seluruh versi.
         all_mask_paths = [
             result.mask_path,
             *(version.mask_path for version in versions),
         ]
-        mask_paths = {path for path in all_mask_paths if path}
+
+        mask_paths = {
+            path for path in all_mask_paths if path
+        }
 
         db.delete(result)
         db.commit()
 
     except Exception as error:
         db.rollback()
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Gagal menghapus data hasil segmentasi.",
         ) from error
 
     cleanup_failures = 0
+
     for mask_path in mask_paths:
         try:
             delete_object(mask_path)
+
         except Exception:
             cleanup_failures += 1
 

@@ -1,3 +1,4 @@
+
 import uuid
 from datetime import datetime
 
@@ -32,19 +33,34 @@ class InferenceJob(Base):
             "progress >= 0 AND progress <= 100",
             name="ck_inference_jobs_progress",
         ),
+        CheckConstraint(
+            "attempt_count >= 0",
+            name="ck_inference_jobs_attempt_count",
+        ),
         Index(
             "ix_inference_jobs_status_created_at",
             "status",
             "created_at",
         ),
+        Index(
+            "ix_inference_jobs_status_lease_expires_at",
+            "status",
+            "lease_expires_at",
+        ),
+        Index(
+            "ix_inference_jobs_worker_id",
+            "worker_id",
+        ),
     )
 
+    # Primary key
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
     )
 
+    # MRI image reference
     image_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("mri_images.id", ondelete="CASCADE"),
@@ -52,6 +68,7 @@ class InferenceJob(Base):
         index=True,
     )
 
+    # User who created the job
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -59,7 +76,7 @@ class InferenceJob(Base):
         index=True,
     )
 
-    # attention_unet | yolo11_seg | both
+    # Requested AI model
     requested_model: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
@@ -70,14 +87,18 @@ class InferenceJob(Base):
         nullable=True,
     )
 
+    # Dataset provenance
     dataset_version_image_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("dataset_version_images.id", ondelete="SET NULL"),
+        ForeignKey(
+            "dataset_version_images.id",
+            ondelete="SET NULL",
+        ),
         nullable=True,
         index=True,
     )
 
-    # queued | running | completed | failed | cancelled
+    # Job status
     status: Mapped[str] = mapped_column(
         String(20),
         default="queued",
@@ -97,6 +118,7 @@ class InferenceJob(Base):
         nullable=False,
     )
 
+    # Inference results
     result_ids: Mapped[list[str] | None] = mapped_column(
         JSON,
         nullable=True,
@@ -107,6 +129,31 @@ class InferenceJob(Base):
         nullable=True,
     )
 
+    # Worker ownership
+    worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "worker_instances.id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+    )
+
+    # Job lease expiration
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    # Number of claim attempts
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+
+    # Execution timestamps
     started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
