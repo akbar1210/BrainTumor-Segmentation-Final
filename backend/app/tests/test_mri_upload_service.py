@@ -188,5 +188,5 @@ async def test_upload_failure_is_handled_when_blomp_unavailable(
 
     assert exc.value.status_code == 503
     assert exc.value.detail == (
-        "Blomp storage sedang tidak dapat diakses."
+        "MRI storage sedang tidak dapat diakses."
     )

@@ -1,6 +1,7 @@
 
 import hashlib
 import io
+import logging
 import re
 import uuid
 import warnings
@@ -23,6 +24,8 @@ from app.core.config import settings
 from app.services.mri_storage_backend import (
     store_mri_bytes,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -318,22 +321,22 @@ async def validate_and_store_mri(
         RuntimeError,
         ValueError,
         OSError,
-    ):
-
+    ) as error:
+        # Log only the sanitized storage-layer message; never log credentials.
+        logger.warning("MRI storage upload failed: %s", str(error))
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Blomp storage sedang tidak dapat diakses."
-            ),
+            detail="MRI storage sedang tidak dapat diakses.",
         ) from None
 
-    except Exception:
-
+    except Exception as error:
+        logger.error(
+            "Unexpected MRI storage upload failure (%s).",
+            type(error).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Gagal mengunggah file MRI ke storage."
-            ),
+            detail="Gagal mengunggah file MRI ke storage.",
         ) from None
 
     # --------------------------------------------------------

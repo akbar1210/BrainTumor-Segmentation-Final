@@ -211,3 +211,68 @@ def test_local_file_path_is_rejected_without_deletion(
     context.db.rollback.assert_called_once()
 
     delete_mock.assert_not_called()
+
+
+def test_local_file_is_deleted_when_database_commit_fails(
+    upload_test_context,
+    monkeypatch,
+):
+    context = upload_test_context
+    local_uri = "local://mri/test_mri.png"
+
+    async def fake_validate_and_store(upload):
+        return mock_stored_mri(local_uri)
+
+    monkeypatch.setattr(
+        mri_routes,
+        "validate_and_store_mri",
+        fake_validate_and_store,
+    )
+
+    delete_mock = MagicMock()
+    monkeypatch.setattr(
+        mri_routes,
+        "delete_stored_mri",
+        delete_mock,
+    )
+    context.db.commit.side_effect = RuntimeError(
+        "Simulated database commit failure"
+    )
+
+    response = perform_upload(context)
+
+    assert response.status_code == 500
+    context.db.rollback.assert_called_once()
+    delete_mock.assert_called_once_with(local_uri)
+
+
+def test_local_mri_preview_is_streamed_through_authenticated_route(
+    upload_test_context,
+    monkeypatch,
+):
+    context = upload_test_context
+    mri = SimpleNamespace(
+        id=uuid4(),
+        file_path="local://mri/test_mri.png",
+        mime_type="image/png",
+    )
+
+    monkeypatch.setattr(
+        mri_routes,
+        "require_mri_access",
+        lambda **kwargs: mri,
+    )
+    monkeypatch.setattr(
+        mri_routes,
+        "read_mri_bytes",
+        lambda file_path: b"stored-image-bytes",
+    )
+
+    response = context.client.get(
+        f"/api/mri/{mri.id}/preview"
+    )
+
+    assert response.status_code == 200
+    assert response.content == b"stored-image-bytes"
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["cache-control"] == "private, no-store"

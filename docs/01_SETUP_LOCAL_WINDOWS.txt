@@ -33,7 +33,11 @@ Edit backend\.env:
 - JWT_SECRET_KEY: secret random yang kuat.
 - ENVIRONMENT=development
 - MRI_STORAGE_BACKEND=local untuk penyimpanan lokal.
-- AI_MODEL_SOURCE=local untuk memakai checkpoint di folder model-files.
+- AI_MODEL_SOURCE=huggingface untuk mengunduh checkpoint dari repository yang
+  dikonfigurasi pada backend/.env.example. Jika repository privat, isi HF_TOKEN.
+- Gunakan AI_MODEL_SOURCE=local hanya jika model.keras dan best.pt benar-benar
+  tersedia pada folder model-files di root proyek. Arsip source yang diaudit
+  tidak menyertakan file bobot tersebut.
 - INFERENCE_WORKER_ENABLED=true untuk worker lokal di dalam proses API.
 
 Jika menggunakan Blomp, isi bucket dan access/secret key. Jangan menaruh

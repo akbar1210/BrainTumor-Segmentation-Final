@@ -29,6 +29,7 @@ from app.services.mri_service import validate_and_store_mri
 from app.services.mri_storage_backend import (
     delete_stored_mri,
     is_blomp_path,
+    is_local_storage_path,
     read_mri_bytes,
 )
 
@@ -40,15 +41,14 @@ router = APIRouter(
 
 
 def cleanup_stored_mri(file_path: str) -> None:
-    """
-    Menghapus file MRI dari Blomp.
+    """Menghapus file MRI dari backend storage yang didukung."""
 
-    Path lokal tidak diperbolehkan.
-    """
-
-    if not is_blomp_path(file_path):
+    if not (
+        is_blomp_path(file_path)
+        or is_local_storage_path(file_path)
+    ):
         raise ValueError(
-            "MRI cleanup hanya mendukung Blomp URI."
+            "MRI cleanup hanya mendukung URI storage yang valid."
         )
 
     delete_stored_mri(file_path)
@@ -67,13 +67,13 @@ async def upload_mri(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Upload MRI langsung ke Blomp dan simpan metadata ke Neon.
+    Upload MRI ke storage backend dikonfigurasi dan simpan metadata ke Neon.
 
     Alur:
         1. Validasi nomor slice.
         2. Periksa hak akses pasien.
-        3. Validasi dan upload file ke Blomp.
-        4. Pastikan hasil upload berupa Blomp URI.
+        3. Validasi dan simpan file ke local storage atau Blomp.
+        4. Pastikan hasil upload berupa URI storage yang valid.
         5. Simpan metadata dan pembuat ke Neon.
         6. Commit transaksi.
     """
@@ -99,10 +99,12 @@ async def upload_mri(
 
         file_path = stored.get("file_path")
 
-        if not file_path or not is_blomp_path(file_path):
+        if not file_path or not (
+            is_blomp_path(file_path)
+            or is_local_storage_path(file_path)
+        ):
             raise RuntimeError(
-                "Upload MRI tidak menghasilkan Blomp URI. "
-                "Penyimpanan lokal tidak diperbolehkan."
+                "Upload MRI tidak menghasilkan URI storage yang valid."
             )
 
         # Set trusted ownership fields explicitly. These values override
@@ -130,7 +132,10 @@ async def upload_mri(
         if stored is not None and not committed:
             file_path = stored.get("file_path")
 
-            if file_path and is_blomp_path(file_path):
+            if file_path and (
+                is_blomp_path(file_path)
+                or is_local_storage_path(file_path)
+            ):
                 try:
                     cleanup_stored_mri(file_path)
                 except Exception:
@@ -186,7 +191,7 @@ def preview_mri(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Mengambil preview MRI langsung dari Blomp.
+    Mengambil preview MRI dari backend storage privat.
     """
 
     mri = require_mri_access(
@@ -196,13 +201,13 @@ def preview_mri(
         action="read",
     )
 
-    if not is_blomp_path(mri.file_path):
+    if not (
+        is_blomp_path(mri.file_path)
+        or is_local_storage_path(mri.file_path)
+    ):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "MRI tidak menggunakan Blomp storage. "
-                "Path lokal tidak didukung."
-            ),
+            detail="Lokasi MRI tidak menggunakan URI storage yang didukung.",
         )
 
     allowed_mime_types = {
@@ -222,7 +227,7 @@ def preview_mri(
     except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="MRI file not found in Blomp storage.",
+            detail="MRI file not found in configured storage.",
         ) from None
 
     except (RuntimeError, ValueError):

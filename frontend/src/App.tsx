@@ -88,6 +88,7 @@ import {
 } from "./services/segmentationApi";
 
 import {
+  getMRIPreview,
   uploadMRI,
   type MRIUploadResponse,
 } from "./services/mriApi";
@@ -2128,10 +2129,21 @@ function UploadPage() {
       );
 
       setUploadedMRI(result);
-      setSuccessMessage("MRI berhasil diunggah ke backend.");
-
+      setSuccessMessage("MRI berhasil diunggah. Memuat ulang preview dari storage...");
       setFile(null);
-      setPreview("");
+
+      // Verify the stored object can be read back through the authenticated API.
+      // Keep the local preview if the storage preview request fails.
+      try {
+        const storedImage = await getMRIPreview(result.id);
+        const storedPreviewUrl = URL.createObjectURL(storedImage);
+        setPreview(storedPreviewUrl);
+        setSuccessMessage("MRI berhasil diunggah dan preview berhasil dimuat dari storage.");
+      } catch (previewError) {
+        setErrorMessage(
+          `MRI berhasil diunggah, tetapi preview dari storage gagal dimuat: ${getUploadError(previewError, "Periksa koneksi storage.")}`,
+        );
+      }
     } catch (error) {
       setErrorMessage(
         getUploadError(error, "Gagal mengunggah MRI."),
@@ -2370,10 +2382,18 @@ function UploadPage() {
             </div>
           </div>
 
-          {preview && file ? (
+          {preview ? (
             <div className="image-preview">
-              <img src={preview} alt="Selected MRI preview" />
-              <span>{file.name}</span>
+              <img
+                src={preview}
+                alt={uploadedMRI ? "Uploaded MRI preview" : "Selected MRI preview"}
+              />
+              <span>
+                {uploadedMRI?.original_filename || file?.name || "MRI image"}
+              </span>
+              {uploadedMRI && (
+                <small>MRI ID: {uploadedMRI.id}</small>
+              )}
             </div>
           ) : uploadedMRI ? (
             <div className="preview-placeholder">

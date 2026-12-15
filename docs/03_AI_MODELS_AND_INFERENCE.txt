@@ -1,7 +1,9 @@
 KONFIGURASI MODEL DAN ALUR INFERENCE
 
 MODEL 1 - ATTENTION U-NET
-- File: model-files/attention_unet/model.keras
+- File lokal (opsional): model-files/attention_unet/model.keras
+- Repository Hugging Face dan filename diambil dari backend/.env.
+- File: model.keras
 - Ukuran input: 512 x 512
 - Bentuk input: (batch, 512, 512, 3)
 - Tipe input: float32
@@ -15,7 +17,9 @@ mengimpor custom layer secara lazy ketika model dimuat. Model runtime tetap
 harus diuji dengan TensorFlow/Keras versi yang sesuai.
 
 MODEL 2 - YOLO11-SEG
-- File: model-files/yolo11_seg/best.pt
+- File lokal (opsional): model-files/yolo11_seg/best.pt
+- Repository Hugging Face dan filename diambil dari backend/.env.
+- File: best.pt
 - Task harus segment.
 - Ukuran inferensi: 640.
 - Confidence default: 0.25.
@@ -67,7 +71,8 @@ EVALUASI
   imaging. Jangan mengasumsikan spacing tersedia bila metadata tidak ada.
 
 PENGECEKAN CHECKPOINT
-- Audit dapat memastikan file ada, ukuran, checksum, dan konfigurasi .keras.
+- Arsip source yang diaudit tidak menyertakan checkpoint binary. Model manager
+  dapat mengunduhnya dari Hugging Face jika AI_MODEL_SOURCE=huggingface/auto.
 - Audit lingkungan ini tidak memuat model karena TensorFlow dan Ultralytics
   tidak terpasang. Status runtime model belum dinyatakan berhasil.
 - Tidak ada klaim akurasi/precision/recall klinis yang dibuat.

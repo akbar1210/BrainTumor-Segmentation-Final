@@ -64,3 +64,18 @@ export async function uploadMRI(
 
   return response.data;
 }
+
+/**
+ * Fetch an authenticated preview of an MRI already stored by the backend.
+ * The API streams the object from private storage; no public bucket URL is exposed.
+ */
+export async function getMRIPreview(
+  imageId: string,
+): Promise<Blob> {
+  const response = await apiClient.get<Blob>(
+    `/mri/${encodeURIComponent(imageId)}/preview`,
+    { responseType: "blob" },
+  );
+
+  return response.data;
+}
