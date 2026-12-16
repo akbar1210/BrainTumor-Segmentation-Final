@@ -363,6 +363,25 @@ export default function SegmentationPage() {
   const [yoloResult, setYoloResult] =
     useState<InferenceResult | null>(null);
 
+  const [attentionThreshold, setAttentionThreshold] = useState(() => {
+    try {
+      const value = Number(localStorage.getItem("bts_default_attention_threshold"));
+      return Number.isFinite(value) && value >= 0.01 && value <= 1
+        ? value
+        : 0.50;
+    } catch {
+      return 0.50;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("bts_default_attention_threshold", String(attentionThreshold));
+    } catch {
+      // Preferensi lokal opsional.
+    }
+  }, [attentionThreshold]);
+
   const [confidence, setConfidence] = useState(() => {
     try {
       const value = Number(localStorage.getItem("bts_default_yolo_confidence"));
@@ -952,11 +971,13 @@ export default function SegmentationPage() {
     imageId: string,
     requestedModel: "attention_unet" | "yolo11_seg" | "both",
     confidenceValue: number,
+    attentionThresholdValue: number,
   ): Promise<SegmentationDetail[]> {
     const job = await createInferenceJob({
       image_id: imageId,
       requested_model: requestedModel,
       confidence: confidenceValue,
+      attention_threshold: attentionThresholdValue,
       dataset_version_image_id: selectedProvenanceId || null,
     });
 
@@ -1097,7 +1118,7 @@ export default function SegmentationPage() {
     setError(null); setMessage(null); setLoadingAttention(true);
     setInferenceProgress(0); setInferenceStage("Membuat inference job");
     try {
-      const details = await runWorkerInference(imageId, "attention_unet", confidence);
+      const details = await runWorkerInference(imageId, "attention_unet", confidence, attentionThreshold);
       if (selectedMRIRef.current !== imageId) return;
       const detail = details.find((item) => item.model_name === "attention_unet") ?? details[0];
       if (!detail?.mask_png_base64) throw new Error("Hasil Attention U-Net tidak memiliki file mask.");
@@ -1120,7 +1141,7 @@ export default function SegmentationPage() {
     setError(null); setMessage(null); setLoadingYOLO(true);
     setInferenceProgress(0); setInferenceStage("Membuat inference job");
     try {
-      const details = await runWorkerInference(imageId, "yolo11_seg", confidence);
+      const details = await runWorkerInference(imageId, "yolo11_seg", confidence, attentionThreshold);
       if (selectedMRIRef.current !== imageId) return;
       const detail = details.find((item) => item.model_name === "yolo11_seg") ?? details[0];
       if (!detail?.mask_png_base64) throw new Error("Hasil YOLO11-Seg tidak memiliki file mask.");
@@ -1143,7 +1164,7 @@ export default function SegmentationPage() {
     setError(null); setMessage(null); setLoadingCompare(true);
     setInferenceProgress(0); setInferenceStage("Membuat job perbandingan");
     try {
-      const details = await runWorkerInference(imageId, "both", confidence);
+      const details = await runWorkerInference(imageId, "both", confidence, attentionThreshold);
       if (selectedMRIRef.current !== imageId) return;
       const attention = details.find((item) => item.model_name === "attention_unet");
       const yolo = details.find((item) => item.model_name === "yolo11_seg");
@@ -1985,6 +2006,30 @@ export default function SegmentationPage() {
 
           {canRunInference ? (
             <div className="mt-5 space-y-5">
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="text-sm font-medium text-slate-700">
+                    Attention U-Net foreground threshold
+                  </label>
+                  <span className="text-sm font-bold text-slate-800">
+                    {attentionThreshold.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.01"
+                  max="1"
+                  step="0.01"
+                  value={attentionThreshold}
+                  onChange={(event) => setAttentionThreshold(Number(event.target.value))}
+                  disabled={isInferenceRunning}
+                  className="w-full accent-violet-600"
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  Piksel diberi label kelas foreground dengan probabilitas tertinggi jika nilainya mencapai threshold. Default 0.50.
+                </p>
+              </div>
+
               <div>
                 <div className="mb-2 flex items-center justify-between">
                   <label className="text-sm font-medium text-slate-700">

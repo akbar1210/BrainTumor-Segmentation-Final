@@ -106,3 +106,21 @@ def test_yolo11_no_detections_returns_explicit_empty_mask(monkeypatch):
     assert result["has_foreground"] is False
     assert result["instance_count"] == 0
     assert "confidence threshold" in result["empty_mask_reason"]
+
+
+def test_attention_unet_threshold_suppresses_low_conf_foreground(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        attention_inference.ai_model_manager,
+        "attention_unet",
+        FakeAttentionModel(),
+    )
+    image = np.zeros((40, 50, 3), dtype=np.uint8)
+
+    result = attention_inference.run_attention_unet(image, threshold=0.99)
+    mask = decode_mask(result["mask"]["data"])
+
+    assert np.count_nonzero(mask) == 0
+    assert result["threshold"] == 0.99
+    assert result["has_foreground"] is False

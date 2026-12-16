@@ -483,6 +483,7 @@ def run_single_model(
     user: User,
     model_name: str,
     confidence: float,
+    attention_threshold: float,
 ) -> str:
     """
     Execute one model and persist its result idempotently.
@@ -525,6 +526,7 @@ def run_single_model(
         file_path=mri.file_path,
         model_name=model_name,
         confidence=confidence,
+        attention_threshold=attention_threshold,
     )
 
     require_job_lease(job.id)
@@ -561,6 +563,12 @@ def run_single_model(
         "inference_job_id": str(job.id),
         "requested_model": job.requested_model,
         "model_key": model_name,
+        "attention_threshold": (
+            attention_threshold if model_name == "attention_unet" else None
+        ),
+        "confidence_threshold": (
+            confidence if model_name == "yolo11_seg" else None
+        ),
         "model_name": result.get(
             "model",
             model_name,
@@ -712,6 +720,11 @@ def process_job(job_id: UUID):
             if job.confidence is not None
             else 0.25
         )
+        attention_threshold = (
+            job.attention_threshold
+            if job.attention_threshold is not None
+            else 0.50
+        )
 
         # ----------------------------------------------------
         # Recover all existing results before running models.
@@ -783,6 +796,7 @@ def process_job(job_id: UUID):
                 user=user,
                 model_name="attention_unet",
                 confidence=confidence,
+                attention_threshold=attention_threshold,
             )
 
             if result_id not in result_ids:
@@ -834,6 +848,7 @@ def process_job(job_id: UUID):
                 user=user,
                 model_name="yolo11_seg",
                 confidence=confidence,
+                attention_threshold=attention_threshold,
             )
 
             if result_id not in result_ids:

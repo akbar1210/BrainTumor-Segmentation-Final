@@ -166,6 +166,7 @@ def build_job_response(
         ),
         "requested_model": job.requested_model,
         "confidence": job.confidence,
+        "attention_threshold": job.attention_threshold,
         "dataset_version_image_id": (
             str(job.dataset_version_image_id)
             if job.dataset_version_image_id
@@ -471,6 +472,7 @@ def create_inference_job(
         created_by_id=current_user.id,
         requested_model=payload.requested_model,
         confidence=payload.confidence,
+        attention_threshold=payload.attention_threshold,
         dataset_version_image_id=payload.dataset_version_image_id,
         status="queued",
         progress=0,

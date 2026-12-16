@@ -23,6 +23,12 @@ class InferenceJobCreate(BaseModel):
         le=1.0,
     )
 
+    attention_threshold: float = Field(
+        default=0.50,
+        ge=0.01,
+        le=1.0,
+    )
+
     dataset_version_image_id: UUID | None = None
 
 
@@ -37,6 +43,7 @@ class InferenceJobResponse(BaseModel):
 
     requested_model: str
     confidence: float | None
+    attention_threshold: float | None = None
     dataset_version_image_id: UUID | None = None
 
     status: str

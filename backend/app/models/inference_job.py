@@ -87,6 +87,11 @@ class InferenceJob(Base):
         nullable=True,
     )
 
+    attention_threshold: Mapped[float | None] = mapped_column(
+        Float,
+        nullable=True,
+    )
+
     # Dataset provenance
     dataset_version_image_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

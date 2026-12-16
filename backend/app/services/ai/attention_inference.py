@@ -18,7 +18,10 @@ ATTENTION_CLASSES = {
 }
 
 
-def run_attention_unet(rgb_image: np.ndarray) -> dict:
+def run_attention_unet(
+    rgb_image: np.ndarray,
+    threshold: float = 0.50,
+) -> dict:
     """Run Attention U-Net and return a 4-class grayscale PNG mask."""
     model = ai_model_manager.attention_unet
     if model is None:
@@ -33,6 +36,9 @@ def run_attention_unet(rgb_image: np.ndarray) -> dict:
         raise ValueError(
             "Input Attention U-Net harus 2D dengan 3 channel."
         )
+
+    if not 0.01 <= threshold <= 1.0:
+        raise ValueError("Threshold Attention U-Net diantara 0.01 dan 1.0.")
 
     original_height, original_width = rgb_image.shape[:2]
     input_tensor = preprocess_attention_unet(
@@ -61,7 +67,15 @@ def run_attention_unet(rgb_image: np.ndarray) -> dict:
         raise RuntimeError("Output Attention U-Net mengandung NaN.")
 
     probabilities = prediction[0]
-    mask = np.argmax(probabilities, axis=-1).astype(np.uint8)
+    # Preserve the four-class decision. The threshold only suppresses a
+    # predicted foreground label when its winning class probability is low.
+    predicted_class = np.argmax(probabilities, axis=-1)
+    predicted_confidence = np.max(probabilities, axis=-1)
+    mask = np.where(
+        (predicted_class > 0) & (predicted_confidence >= threshold),
+        predicted_class,
+        0,
+    ).astype(np.uint8)
     mask = resize_label_mask(mask, original_width, original_height)
 
     unique_ids = set(np.unique(mask).tolist())
@@ -106,6 +120,7 @@ def run_attention_unet(rgb_image: np.ndarray) -> dict:
         "classes": class_statistics,
         "detected_classes": detected_classes,
         "class_mapping": ATTENTION_CLASSES,
+        "threshold": threshold,
         "has_foreground": has_foreground,
         "empty_mask_reason": (
             None
@@ -118,6 +133,8 @@ def run_attention_unet(rgb_image: np.ndarray) -> dict:
             "unique_mask_labels": sorted(int(value) for value in unique_ids),
             "foreground_pixel_count": int(np.count_nonzero(mask)),
             "normalization": "RGB float32 /255",
+            "threshold": threshold,
+            "threshold_mode": "winning_semantic_class_probability",
             "resize": "bilinear input, nearest-neighbor label mask",
         },
     }

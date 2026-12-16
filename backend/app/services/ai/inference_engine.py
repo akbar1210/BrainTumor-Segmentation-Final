@@ -40,6 +40,7 @@ def run_inference(
     file_path: str | Path,
     model_name: str,
     confidence: float = 0.25,
+    attention_threshold: float = 0.50,
 ) -> dict:
     """Load MRI, lazily load the requested model, and return mask result."""
     if model_name not in {"attention_unet", "yolo11_seg"}:
@@ -49,7 +50,9 @@ def run_inference(
     rgb_image, width, height = load_mri_image(file_path)
 
     if model_name == "attention_unet":
-        result = run_attention_unet(rgb_image)
+        result = run_attention_unet(
+            rgb_image, threshold=attention_threshold
+        )
     else:
         result = run_yolo11(rgb_image, confidence=confidence)
 
@@ -72,12 +75,15 @@ def run_inference(
 def run_compare(
     file_path: str | Path,
     confidence: float = 0.25,
+    attention_threshold: float = 0.50,
 ) -> dict:
     """Run both segmentation models against the same original MRI."""
     ensure_models_loaded("all")
     rgb_image, width, height = load_mri_image(file_path)
 
-    attention_result = run_attention_unet(rgb_image)
+    attention_result = run_attention_unet(
+        rgb_image, threshold=attention_threshold
+    )
     yolo_result = run_yolo11(rgb_image, confidence=confidence)
 
     return {
