@@ -2176,6 +2176,7 @@ export default function SegmentationPage() {
                 title="Attention U-Net"
                 imageUrl={previewUrl}
                 maskBase64={attentionMask}
+                labelSchema="binary_foreground"
                 loading={
                   loadingPreview ||
                   loadingAttention ||

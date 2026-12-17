@@ -65,10 +65,12 @@ def test_attention_unet_returns_original_size_semantic_mask(monkeypatch):
     mask = decode_mask(result["mask"]["data"])
 
     assert mask.shape == (40, 50)
-    assert set(np.unique(mask)).issubset({0, 1, 2, 3})
-    assert 2 in np.unique(mask)
+    assert set(np.unique(mask)).issubset({0, 1})
+    assert 1 in np.unique(mask)
     assert result["has_foreground"] is True
-    assert result["detected_classes"] == ["Meningioma"]
+    assert result["detected_classes"] == ["Tumor foreground (binary)"]
+    assert result["mask"]["label_schema"] == "binary_foreground"
+    assert result["diagnostics"]["tta_passes"] == 5
 
 
 def test_yolo11_maps_native_class_ids_to_application_ids(monkeypatch):
@@ -124,3 +126,102 @@ def test_attention_unet_threshold_suppresses_low_conf_foreground(
     assert np.count_nonzero(mask) == 0
     assert result["threshold"] == 0.99
     assert result["has_foreground"] is False
+
+
+def test_yolo_receives_bgr_when_application_input_is_rgb(monkeypatch):
+    model = FakeYOLOModel(with_detection=False)
+    captured = {}
+
+    def capture_predict(**kwargs):
+        captured["source"] = kwargs["source"].copy()
+        return [model.result]
+
+    model.predict = capture_predict
+    monkeypatch.setattr(yolo_inference.ai_model_manager, "yolo11", model)
+
+    image = np.zeros((40, 50, 3), dtype=np.uint8)
+    image[..., 0] = 220  # RGB red channel
+    image[..., 1] = 80
+    image[..., 2] = 15
+
+    yolo_inference.run_yolo11(image, confidence=0.25)
+
+    expected_bgr = image[..., ::-1]
+    assert np.array_equal(captured["source"], expected_bgr)
+    assert captured["source"][0, 0].tolist() == [15, 80, 220]
+
+
+def test_rgb_to_bgr_does_not_change_grayscale_three_channel_image(monkeypatch):
+    model = FakeYOLOModel(with_detection=False)
+    captured = {}
+
+    def capture_predict(**kwargs):
+        captured["source"] = kwargs["source"].copy()
+        return [model.result]
+
+    model.predict = capture_predict
+    monkeypatch.setattr(yolo_inference.ai_model_manager, "yolo11", model)
+
+    gray = np.arange(40 * 50, dtype=np.uint8).reshape(40, 50)
+    rgb = np.repeat(gray[..., None], 3, axis=2)
+    yolo_inference.run_yolo11(rgb, confidence=0.25)
+
+    assert np.array_equal(captured["source"], rgb)
+
+
+def test_yolo_rejects_non_uint8_input(monkeypatch):
+    monkeypatch.setattr(
+        yolo_inference.ai_model_manager,
+        "yolo11",
+        FakeYOLOModel(with_detection=False),
+    )
+    image = np.zeros((40, 50, 3), dtype=np.float32)
+
+    try:
+        yolo_inference.run_yolo11(image)
+    except ValueError as error:
+        assert "RGB uint8" in str(error)
+    else:
+        raise AssertionError("Expected non-uint8 input to be rejected")
+
+
+def test_adaptive_attention_preprocessing_uses_model_contract():
+    from app.services.ai.adaptive_preprocessing import prepare_attention_input
+
+    image = np.zeros((40, 80, 3), dtype=np.uint8)
+    image[..., 0] = 255
+    tensor, metadata = prepare_attention_input(image, 512)
+
+    assert tensor.shape == (512, 512, 3)
+    assert tensor.dtype == np.float32
+    assert float(tensor[..., 0].max()) == 1.0
+    assert metadata["channel_order"] == "RGB"
+    assert metadata["normalization"].startswith("float32 / 255.0")
+
+
+def test_adaptive_yolo_preprocessing_converts_rgb_to_bgr_and_keeps_size():
+    from app.services.ai.adaptive_preprocessing import prepare_yolo_input
+
+    image = np.zeros((40, 80, 3), dtype=np.uint8)
+    image[..., 0] = 220
+    image[..., 2] = 15
+
+    bgr, metadata = prepare_yolo_input(image)
+
+    assert bgr.shape == image.shape
+    assert bgr.dtype == np.uint8
+    assert bgr[0, 0].tolist() == [15, 0, 220]
+    assert metadata["model_source_channel_order"] == "BGR"
+    assert "Ultralytics" in metadata["resize"]
+
+
+def test_adaptive_preprocessing_rejects_float_input_without_silent_rescaling():
+    from app.services.ai.adaptive_preprocessing import analyze_rgb_input
+
+    image = np.zeros((16, 16, 3), dtype=np.float32)
+    try:
+        analyze_rgb_input(image)
+    except ValueError as error:
+        assert "RGB uint8" in str(error)
+    else:
+        raise AssertionError("Expected unsupported float input to be rejected")

@@ -129,7 +129,8 @@ export interface InferenceResult {
   semantic_mask_base64?: string;
 
   classes?: ClassStatistic[] | SegmentationClassInfo[];
-  class_statistics?: ClassStatistic[];
+  class_statistics?: ClassStatistic[] | Record<string, unknown>;
+  parameters?: Record<string, unknown>;
   stats?: ClassStatistic[];
   statistics?: ClassStatistic[];
 
@@ -140,6 +141,7 @@ export interface InferenceResult {
   confidence?: number;
   has_foreground?: boolean;
   empty_mask_reason?: string | null;
+  mask_label_schema?: "with_background" | "without_background" | "binary_foreground";
   diagnostics?: Record<string, unknown>;
 
   [key: string]: unknown;

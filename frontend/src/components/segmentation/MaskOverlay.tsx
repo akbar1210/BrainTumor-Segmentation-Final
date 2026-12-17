@@ -6,7 +6,8 @@ import {
 
 export type SegmentationLabelSchema =
   | "with_background"
-  | "without_background";
+  | "without_background"
+  | "binary_foreground";
 
 interface MaskOverlayProps {
   maskBase64: string | null;
@@ -240,7 +241,8 @@ export default function MaskOverlay({
            * Background transparan.
            */
           if (
-            labelSchema === "with_background" &&
+            (labelSchema === "with_background" ||
+              labelSchema === "binary_foreground") &&
             classId === 0
           ) {
             pixels[index + 3] = 0;

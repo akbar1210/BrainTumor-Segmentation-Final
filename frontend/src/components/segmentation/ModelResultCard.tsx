@@ -28,24 +28,53 @@ const YOLO_CLASSES: Record<number, string> = {
 function getStatistics(
   result: InferenceResult,
 ): ClassStatistic[] {
-  const source =
+  const raw =
     result.classes ??
     result.class_statistics ??
     result.statistics ??
     [];
+  const metadata = raw as unknown as Record<string, unknown>;
+  const source = Array.isArray(raw)
+    ? raw
+    : Array.isArray(metadata.classes)
+      ? metadata.classes
+      : [];
 
   return source.map((item) => {
     const value = item as unknown as Record<string, unknown>;
-
     return {
       ...value,
       class_id: value.class_id ?? value.id,
-      class_name:
-        value.class_name ??
-        value.name ??
-        value.label,
+      class_name: value.class_name ?? value.name ?? value.label,
     } as ClassStatistic;
   });
+}
+
+function getHasForeground(result: InferenceResult): boolean | undefined {
+  if (typeof result.has_foreground === "boolean") {
+    return result.has_foreground;
+  }
+  const metadata = result.class_statistics as unknown as Record<string, unknown> | undefined;
+  if (metadata && typeof metadata.has_foreground === "boolean") {
+    return metadata.has_foreground;
+  }
+  const parameters = result.parameters as Record<string, unknown> | undefined;
+  if (parameters && typeof parameters.has_foreground === "boolean") {
+    return parameters.has_foreground;
+  }
+  return undefined;
+}
+
+function getEmptyMaskReason(result: InferenceResult): string | undefined {
+  if (result.empty_mask_reason) return result.empty_mask_reason;
+  const metadata = result.class_statistics as unknown as Record<string, unknown> | undefined;
+  if (typeof metadata?.empty_mask_reason === "string") {
+    return metadata.empty_mask_reason;
+  }
+  const parameters = result.parameters as Record<string, unknown> | undefined;
+  return typeof parameters?.empty_mask_reason === "string"
+    ? parameters.empty_mask_reason
+    : undefined;
 }
 
 function getInferenceTime(
@@ -108,6 +137,8 @@ export default function ModelResultCard({
     }).length;
 
   const inferenceTime = getInferenceTime(result);
+  const hasForeground = getHasForeground(result);
+  const emptyMaskReason = getEmptyMaskReason(result);
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -124,19 +155,23 @@ export default function ModelResultCard({
       </div>
 
       <div className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
-        result.has_foreground === false
-          ? "border-amber-200 bg-amber-50 text-amber-900"
-          : "border-emerald-200 bg-emerald-50 text-emerald-900"
+        hasForeground === true
+          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+          : hasForeground === false
+            ? "border-amber-200 bg-amber-50 text-amber-900"
+            : "border-slate-200 bg-slate-50 text-slate-700"
       }`}>
         <p className="font-semibold">
-          {result.has_foreground === false
-            ? "No tumor pixels predicted"
-            : "Tumor mask contains foreground pixels"}
+          {hasForeground === true
+            ? "Mask contains foreground pixels"
+            : hasForeground === false
+              ? "No foreground pixels predicted"
+              : "Foreground status unavailable"}
         </p>
-        {result.has_foreground === false && (
+        {hasForeground !== true && (
           <p className="mt-1 text-xs">
-            {result.empty_mask_reason ||
-              "Model menyelesaikan inferensi tetapi seluruh piksel mask adalah Background. Periksa confidence, input MRI, dan kecocokan model/dataset."}
+            {emptyMaskReason ||
+              "Status foreground tidak tersedia pada metadata hasil ini; jangan menganggap mask berisi tumor."}
           </p>
         )}
       </div>

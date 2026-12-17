@@ -1,3 +1,4 @@
+
 import logging
 import os
 import threading
@@ -17,6 +18,7 @@ from app.middleware.request_size import RequestBodyLimitMiddleware
 from app.middleware.security import security_middleware
 from app.models.user import User
 from app.services.monitoring_service import monitoring_service
+from app.services.ai.model_manager import ai_model_manager
 
 
 logger = logging.getLogger(__name__)
@@ -94,30 +96,73 @@ def bootstrap_initial_admin() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Start the inference worker in the API process by default.
-
-    Previously the API only inserted queued jobs while the worker had to be
-    launched manually in a second terminal. That left jobs stuck in `queued`
-    for users who started only Uvicorn. Running one worker thread here makes
-    the queue operational in a normal local installation and shares the same
-    model manager/status with the API process.
     """
+    Application startup and shutdown lifecycle.
+    """
+
+    # ========================================================
+    # INITIAL ADMIN
+    # ========================================================
+
     bootstrap_initial_admin()
+
+    # ========================================================
+    # AI MODEL INITIALIZATION
+    # Development: load models in API process.
+    # Production: model loading should be handled by the
+    # dedicated inference worker process.
+    # ========================================================
+
+    if settings.environment not in {"production", "testing"}:
+        try:
+            logger.info("Initializing AI models...")
+
+            model_status = ai_model_manager.load_all()
+            models = model_status.get("models", {})
+
+            for model_name, model_info in models.items():
+                if model_info.get("loaded"):
+                    logger.info(
+                        "AI model %s loaded successfully.",
+                        model_name,
+                    )
+                else:
+                    logger.error(
+                        "AI model %s failed to load: %s",
+                        model_name,
+                        model_info.get("error"),
+                    )
+
+        except Exception:
+            logger.exception(
+                "AI model initialization failed."
+            )
+
+    # ========================================================
+    # INFERENCE WORKER
+    # ========================================================
 
     worker_module = None
     worker_thread = None
+
     default_worker_flag = (
         "false"
         if settings.environment == "production"
         else "true"
     )
+
     raw_worker_flag = os.getenv(
         "INFERENCE_WORKER_ENABLED",
         default_worker_flag,
     )
+
     worker_enabled = raw_worker_flag.strip().lower() in {
-        "1", "true", "yes", "on"
+        "1",
+        "true",
+        "yes",
+        "on",
     }
+
     if settings.environment == "testing":
         worker_enabled = False
 
@@ -126,31 +171,59 @@ async def lifespan(app: FastAPI):
             from app.workers import inference_worker as worker_module
 
             worker_module.STOP_WORKER = False
+
             worker_thread = threading.Thread(
                 target=worker_module.run_worker,
                 name="brain-tumor-inference-worker",
                 daemon=True,
             )
+
             worker_thread.start()
-            logger.info("Inference worker background thread started.")
+
+            logger.info(
+                "Inference worker background thread started."
+            )
+
         except Exception:
-            logger.exception("Inference worker gagal dijalankan saat startup.")
+            logger.exception(
+                "Inference worker gagal dijalankan saat startup."
+            )
+
     else:
-        logger.info("Inference worker dinonaktifkan melalui konfigurasi.")
+        logger.info(
+            "Inference worker dinonaktifkan melalui konfigurasi."
+        )
+
+    # ========================================================
+    # APPLICATION RUNNING
+    # ========================================================
 
     try:
         yield
+
     finally:
+        # ====================================================
+        # WORKER SHUTDOWN
+        # ====================================================
+
         if worker_module is not None and worker_thread is not None:
             worker_module.STOP_WORKER = True
+
             worker_thread.join(timeout=30)
+
             if worker_thread.is_alive():
                 logger.warning(
                     "Inference worker belum berhenti setelah 30 detik."
                 )
             else:
-                logger.info("Inference worker stopped cleanly.")
+                logger.info(
+                    "Inference worker stopped cleanly."
+                )
 
+
+# ============================================================
+# FASTAPI APPLICATION
+# ============================================================
 
 is_production = settings.environment == "production"
 

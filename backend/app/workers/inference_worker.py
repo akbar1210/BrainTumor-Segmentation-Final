@@ -557,6 +557,9 @@ def run_single_model(
         "instance_count": len(
             result.get("instances", [])
         ),
+        "has_foreground": bool(result.get("has_foreground", False)),
+        "empty_mask_reason": result.get("empty_mask_reason"),
+        "diagnostics": result.get("diagnostics", {}),
     }
 
     parameters = {
@@ -595,6 +598,10 @@ def run_single_model(
         ),
         "mask_width": mask.get("width"),
         "mask_height": mask.get("height"),
+        "mask_label_schema": mask.get("label_schema", "with_background"),
+        "has_foreground": bool(result.get("has_foreground", False)),
+        "empty_mask_reason": result.get("empty_mask_reason"),
+        "diagnostics": result.get("diagnostics", {}),
     }
 
     payload = SegmentationCreate(
