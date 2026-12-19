@@ -15,6 +15,7 @@ from app.services.access_control import require_mri_access
 MODEL_NAMES = (
     "attention_unet",
     "yolo11_seg",
+    "combined",
 )
 
 METRIC_NAMES = (

@@ -597,3 +597,140 @@ def test_get_evaluation_detail_rejects_inaccessible_image(
         )
 
     assert exc.value.status_code == 403
+
+
+def test_create_evaluation_rejects_ai_prediction_as_ground_truth(
+    monkeypatch,
+    api_user,
+    api_image,
+    api_predictions,
+):
+    db = FakeEvaluationDatabase()
+    invalid_ground_truth = SimpleNamespace(
+        id=uuid.uuid4(),
+        image_id=api_image.id,
+        model_name="attention_unet",
+        result_type="prediction",
+        version=1,
+    )
+    payload = EvaluationRequest(
+        image_id=api_image.id,
+        ground_truth_result_id=invalid_ground_truth.id,
+        prediction_result_ids=[api_predictions[0].id],
+    )
+
+    monkeypatch.setattr(
+        evaluation_routes,
+        "require_mri_access",
+        lambda **kwargs: api_image,
+    )
+    monkeypatch.setattr(
+        evaluation_routes,
+        "require_segmentation_access",
+        lambda **kwargs: invalid_ground_truth,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        evaluation_routes.create_evaluation(
+            payload=payload,
+            db=db,
+            current_user=api_user,
+        )
+
+    assert exc.value.status_code == 422
+    assert "Ground truth hanya boleh" in exc.value.detail
+    assert db.added == []
+    assert db.committed is False
+
+
+def test_create_evaluation_rejects_ground_truth_from_another_mri(
+    monkeypatch,
+    api_user,
+    api_image,
+    api_predictions,
+):
+    db = FakeEvaluationDatabase()
+    other_image_ground_truth = SimpleNamespace(
+        id=uuid.uuid4(),
+        image_id=uuid.uuid4(),
+        model_name="manual",
+        result_type="edited",
+        version=1,
+    )
+    payload = EvaluationRequest(
+        image_id=api_image.id,
+        ground_truth_result_id=other_image_ground_truth.id,
+        prediction_result_ids=[api_predictions[0].id],
+    )
+
+    monkeypatch.setattr(
+        evaluation_routes,
+        "require_mri_access",
+        lambda **kwargs: api_image,
+    )
+    monkeypatch.setattr(
+        evaluation_routes,
+        "require_segmentation_access",
+        lambda **kwargs: other_image_ground_truth,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        evaluation_routes.create_evaluation(
+            payload=payload,
+            db=db,
+            current_user=api_user,
+        )
+
+    assert exc.value.status_code == 422
+    assert "Ground truth harus berasal" in exc.value.detail
+    assert db.added == []
+
+
+def test_create_evaluation_rejects_prediction_from_another_mri(
+    monkeypatch,
+    api_user,
+    api_image,
+    api_ground_truth,
+    api_predictions,
+):
+    db = FakeEvaluationDatabase()
+    other_image_prediction = SimpleNamespace(
+        id=api_predictions[0].id,
+        image_id=uuid.uuid4(),
+        model_name="attention_unet",
+        result_type="prediction",
+        version=1,
+    )
+    payload = EvaluationRequest(
+        image_id=api_image.id,
+        ground_truth_result_id=api_ground_truth.id,
+        prediction_result_ids=[other_image_prediction.id],
+    )
+
+    monkeypatch.setattr(
+        evaluation_routes,
+        "require_mri_access",
+        lambda **kwargs: api_image,
+    )
+
+    def resolve_record(db, user, result_id, action):
+        if result_id == api_ground_truth.id:
+            return api_ground_truth
+        return other_image_prediction
+
+    monkeypatch.setattr(
+        evaluation_routes,
+        "require_segmentation_access",
+        resolve_record,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        evaluation_routes.create_evaluation(
+            payload=payload,
+            db=db,
+            current_user=api_user,
+        )
+
+    assert exc.value.status_code == 422
+    assert "Semua prediksi harus berasal" in exc.value.detail
+    assert db.added == []

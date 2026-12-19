@@ -84,7 +84,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--model",
-        choices=("attention_unet", "yolo11_seg", "both"),
+        choices=("attention_unet", "yolo11_seg", "both", "ensemble"),
         default="both",
     )
     parser.add_argument("--confidence", type=float, default=0.25)
@@ -93,7 +93,7 @@ def main() -> int:
         parser.error("--confidence harus berada di antara 0.01 dan 1.0")
 
     image = load_rgb_image(args.image)
-    if args.model == "both":
+    if args.model in {"both", "ensemble"}:
         requested = ["attention_unet", "yolo11_seg"]
     else:
         requested = [args.model]

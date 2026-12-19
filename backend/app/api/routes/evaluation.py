@@ -89,7 +89,7 @@ def create_evaluation(
 
     Prediction:
         result_type = prediction
-        model_name = attention_unet / yolo11_seg
+        model_name = attention_unet / yolo11_seg / combined / combined
 
     Versi:
         ground_truth_version:
@@ -169,7 +169,31 @@ def create_evaluation(
     )
 
     # --------------------------------------------------
-    # 4. Ambil seluruh hasil prediksi
+    # 4. Enforce ground-truth and image identity at the API.
+    #    Frontend filtering is not a security/data-integrity
+    #    boundary: AI predictions must never be ground truth.
+    # --------------------------------------------------
+
+    if (
+        ground_truth.model_name != "manual"
+        or ground_truth.result_type not in {"manual", "edited"}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Ground truth hanya boleh menggunakan anotasi "
+                "manual atau edited dengan model_name 'manual'."
+            ),
+        )
+
+    if ground_truth.image_id != image.id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Ground truth harus berasal dari MRI yang dipilih.",
+        )
+
+    # --------------------------------------------------
+    # 5. Ambil prediksi dan pastikan model/type/image cocok.
     # --------------------------------------------------
 
     predictions = []
@@ -181,6 +205,28 @@ def create_evaluation(
             result_id=prediction_id,
             action="read",
         )
+
+        if (
+            prediction.result_type != "prediction"
+            or prediction.model_name not in {
+                "attention_unet",
+                "yolo11_seg",
+                "combined",
+            }
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    "Hasil prediksi harus berupa record prediction "
+                    "dari model segmentasi yang didukung."
+                ),
+            )
+
+        if prediction.image_id != image.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Semua prediksi harus berasal dari MRI yang dipilih.",
+            )
 
         predictions.append(prediction)
 

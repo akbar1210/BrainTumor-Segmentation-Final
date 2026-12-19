@@ -31,15 +31,12 @@ MAX_IMAGE_PIXELS
 MAX_REQUEST_BODY_MB
 
 MODEL / WORKER
-AI_MODEL_SOURCE=local|huggingface|auto
-ATTENTION_UNET_MODEL_PATH
-YOLO11_MODEL_PATH
+AI_MODEL_SOURCE=local (legacy informational setting; model paths are fixed)
 ATTENTION_UNET_INPUT_SIZE=512
 YOLO11_INPUT_SIZE=640
-ATTENTION_UNET_REPO_ID
-ATTENTION_UNET_FILENAME
-YOLO11_REPO_ID
-YOLO11_FILENAME
+
+Checkpoint paths are fixed to `model-files/attention_unet/model.keras` and
+`model-files/yolo11_seg/best.pt`. Environment variables cannot redirect them.
 HF_TOKEN (hanya jika repository private)
 HF_HOME (opsional)
 AI_DEVICE=auto|cpu|cuda

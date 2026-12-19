@@ -1,4 +1,5 @@
-
+import base64
+import io
 import logging
 import signal
 import threading
@@ -8,6 +9,8 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, or_, select, text, update
+import numpy as np
+from PIL import Image
 
 from app.db.session import SessionLocal
 
@@ -20,7 +23,11 @@ from app.schemas.segmentation import SegmentationCreate
 
 from app.services.ai.inference_engine import run_inference
 from app.services.ai.model_manager import ai_model_manager
-from app.services.segmentation_service import create_segmentation
+from app.services.segmentation_service import (
+    create_segmentation,
+    read_mask_file,
+    encode_mask,
+)
 from app.services.ai.worker_status import write_worker_status
 
 
@@ -430,6 +437,12 @@ def ensure_model_loaded(model_name: str):
     elif model_name == "yolo11_seg":
         loaded = ai_model_manager.load_yolo11()
 
+    elif model_name == "combined":
+        loaded = (
+            ai_model_manager.load_attention_unet()
+            and ai_model_manager.load_yolo11()
+        )
+
     else:
         raise ValueError(
             f"Unsupported model: {model_name}"
@@ -483,7 +496,7 @@ def run_single_model(
     user: User,
     model_name: str,
     confidence: float,
-    attention_threshold: float,
+    attention_threshold: float | None,
 ) -> str:
     """
     Execute one model and persist its result idempotently.
@@ -557,8 +570,12 @@ def run_single_model(
         "instance_count": len(
             result.get("instances", [])
         ),
-        "has_foreground": bool(result.get("has_foreground", False)),
-        "empty_mask_reason": result.get("empty_mask_reason"),
+        "has_foreground": bool(
+            result.get("has_foreground", False)
+        ),
+        "empty_mask_reason": result.get(
+            "empty_mask_reason"
+        ),
         "diagnostics": result.get("diagnostics", {}),
     }
 
@@ -567,10 +584,14 @@ def run_single_model(
         "requested_model": job.requested_model,
         "model_key": model_name,
         "attention_threshold": (
-            attention_threshold if model_name == "attention_unet" else None
+            attention_threshold
+            if model_name in {"attention_unet", "combined"}
+            else None
         ),
         "confidence_threshold": (
-            confidence if model_name == "yolo11_seg" else None
+            confidence
+            if model_name in {"yolo11_seg", "combined"}
+            else None
         ),
         "model_name": result.get(
             "model",
@@ -598,9 +619,22 @@ def run_single_model(
         ),
         "mask_width": mask.get("width"),
         "mask_height": mask.get("height"),
-        "mask_label_schema": mask.get("label_schema", "with_background"),
-        "has_foreground": bool(result.get("has_foreground", False)),
-        "empty_mask_reason": result.get("empty_mask_reason"),
+        "mask_label_schema": mask.get(
+            "label_schema",
+            "with_background",
+        ),
+        "probability_map": result.get(
+            "probability_map"
+        ),
+        "recommended_threshold": result.get(
+            "recommended_threshold"
+        ),
+        "has_foreground": bool(
+            result.get("has_foreground", False)
+        ),
+        "empty_mask_reason": result.get(
+            "empty_mask_reason"
+        ),
         "diagnostics": result.get("diagnostics", {}),
     }
 
@@ -617,7 +651,7 @@ def run_single_model(
         ),
         confidence=(
             confidence
-            if model_name == "yolo11_seg"
+            if model_name in {"yolo11_seg", "combined"}
             else None
         ),
     )
@@ -717,6 +751,7 @@ def process_job(job_id: UUID):
             "attention_unet",
             "yolo11_seg",
             "both",
+            "ensemble",
         }:
             raise ValueError(
                 f"Unsupported requested model: {requested_model}"
@@ -727,11 +762,7 @@ def process_job(job_id: UUID):
             if job.confidence is not None
             else 0.25
         )
-        attention_threshold = (
-            job.attention_threshold
-            if job.attention_threshold is not None
-            else 0.50
-        )
+        attention_threshold = job.attention_threshold
 
         # ----------------------------------------------------
         # Recover all existing results before running models.
@@ -742,6 +773,7 @@ def process_job(job_id: UUID):
         if requested_model in {
             "attention_unet",
             "both",
+            "ensemble",
         }:
             existing = find_existing_segmentation(
                 db,
@@ -755,6 +787,7 @@ def process_job(job_id: UUID):
         if requested_model in {
             "yolo11_seg",
             "both",
+            "ensemble",
         }:
             existing = find_existing_segmentation(
                 db,
@@ -782,6 +815,7 @@ def process_job(job_id: UUID):
         if requested_model in {
             "attention_unet",
             "both",
+            "ensemble",
         }:
 
             require_job_lease(job_id)
@@ -813,7 +847,7 @@ def process_job(job_id: UUID):
                 job_id,
                 progress=(
                     50
-                    if requested_model == "both"
+                    if requested_model in {"both", "ensemble"}
                     else 90
                 ),
                 stage="Attention U-Net completed",
@@ -830,6 +864,7 @@ def process_job(job_id: UUID):
         if requested_model in {
             "yolo11_seg",
             "both",
+            "ensemble",
         }:
 
             require_job_lease(job_id)
@@ -838,7 +873,7 @@ def process_job(job_id: UUID):
                 job_id,
                 progress=(
                     55
-                    if requested_model == "both"
+                    if requested_model in {"both", "ensemble"}
                     else 10
                 ),
                 stage="Running YOLO11-Seg",
@@ -869,6 +904,178 @@ def process_job(job_id: UUID):
             ):
                 raise LostJobLeaseError(
                     "Lost ownership after YOLO11-Seg."
+                )
+
+        # ----------------------------------------------------
+        # ENSEMBLE (strict intersection; reuse both saved predictions)
+        # ----------------------------------------------------
+
+        if requested_model == "ensemble":
+            require_job_lease(job_id)
+            existing_combined = find_existing_segmentation(
+                db,
+                job_id,
+                "combined",
+            )
+            if existing_combined is not None:
+                combined_id = str(existing_combined.id)
+            else:
+                attention_saved = find_existing_segmentation(
+                    db,
+                    job_id,
+                    "attention_unet",
+                )
+                yolo_saved = find_existing_segmentation(
+                    db,
+                    job_id,
+                    "yolo11_seg",
+                )
+                if attention_saved is None or yolo_saved is None:
+                    raise RuntimeError(
+                        "Ensemble membutuhkan hasil tersimpan "
+                        "dari kedua model."
+                    )
+
+                attention_png = base64.b64decode(
+                    read_mask_file(attention_saved.mask_path)
+                )
+                yolo_png = base64.b64decode(
+                    read_mask_file(yolo_saved.mask_path)
+                )
+                with Image.open(io.BytesIO(attention_png)) as source:
+                    attention_mask = np.asarray(
+                        source.convert("L"),
+                        dtype=np.uint8,
+                    )
+                with Image.open(io.BytesIO(yolo_png)) as source:
+                    yolo_mask = np.asarray(
+                        source.convert("L"),
+                        dtype=np.uint8,
+                    )
+                expected_shape = (
+                    int(mri.height),
+                    int(mri.width),
+                )
+                if (
+                    attention_mask.shape != expected_shape
+                    or yolo_mask.shape != expected_shape
+                ):
+                    raise RuntimeError(
+                        "Dimensi mask komponen Ensemble tidak "
+                        "sama dengan MRI asli."
+                    )
+
+                # Keep YOLO's semantic class only where Attention
+                # predicts foreground.
+                combined_mask = np.where(
+                    attention_mask > 0,
+                    yolo_mask,
+                    0,
+                ).astype(np.uint8)
+                class_names = [
+                    "Background",
+                    "Glioma",
+                    "Meningioma",
+                    "Pituitary",
+                ]
+                class_stats = []
+                for class_id, class_name in enumerate(class_names):
+                    pixels = int(
+                        np.count_nonzero(
+                            combined_mask == class_id
+                        )
+                    )
+                    percentage = (
+                        round(
+                            pixels / combined_mask.size * 100,
+                            4,
+                        )
+                        if combined_mask.size
+                        else 0.0
+                    )
+                    class_stats.append(
+                        {
+                            "class_id": class_id,
+                            "class_name": class_name,
+                            "pixel_count": pixels,
+                            "percentage": percentage,
+                        }
+                    )
+                has_foreground = bool(
+                    np.any(combined_mask > 0)
+                )
+                combined_payload = SegmentationCreate(
+                    image_id=mri.id,
+                    dataset_version_image_id=(
+                        job.dataset_version_image_id
+                    ),
+                    model_name="combined",
+                    result_type="prediction",
+                    mask_png_base64=encode_mask(combined_mask),
+                    class_statistics={
+                        "classes": class_stats,
+                        "detected_classes": [
+                            item["class_name"]
+                            for item in class_stats
+                            if item["class_id"] > 0
+                            and item["pixel_count"] > 0
+                        ],
+                        "has_foreground": has_foreground,
+                        "empty_mask_reason": (
+                            None
+                            if has_foreground
+                            else (
+                                "Tidak ada irisan foreground "
+                                "dari kedua model."
+                            )
+                        ),
+                    },
+                    parameters={
+                        "inference_job_id": str(job.id),
+                        "requested_model": "ensemble",
+                        "model_key": "combined",
+                        "ensemble_method": "strict_intersection",
+                        "attention_threshold": (
+                            attention_threshold
+                        ),
+                        "confidence_threshold": confidence,
+                        "class_source": (
+                            "YOLO classes retained only within "
+                            "Attention U-Net foreground"
+                        ),
+                        "has_foreground": has_foreground,
+                    },
+                    confidence=confidence,
+                    inference_time_ms=(
+                        float(
+                            attention_saved.inference_time_ms
+                            or 0.0
+                        )
+                        + float(
+                            yolo_saved.inference_time_ms
+                            or 0.0
+                        )
+                    ),
+                )
+                combined_result = create_segmentation(
+                    db=db,
+                    user=user,
+                    payload=combined_payload,
+                    inference_job_id=job.id,
+                    model_key="combined",
+                )
+                combined_id = str(combined_result.id)
+
+            if combined_id not in result_ids:
+                result_ids.append(combined_id)
+            if not update_job(
+                job_id,
+                progress=95,
+                stage="Ensemble completed",
+                result_ids=result_ids,
+            ):
+                raise LostJobLeaseError(
+                    "Lost ownership after Ensemble."
                 )
 
         # ----------------------------------------------------

@@ -2,6 +2,7 @@ import base64
 import io
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.services.ai import attention_inference, yolo_inference
@@ -71,6 +72,9 @@ def test_attention_unet_returns_original_size_semantic_mask(monkeypatch):
     assert result["detected_classes"] == ["Tumor foreground (binary)"]
     assert result["mask"]["label_schema"] == "binary_foreground"
     assert result["diagnostics"]["tta_passes"] == 5
+    assert len(result["diagnostics"]["tta_probability_statistics"]) == 5
+    assert "probability_statistics" in result["diagnostics"]
+    assert "foreground_pixels_before_cleanup" in result["diagnostics"]
 
 
 def test_yolo11_maps_native_class_ids_to_application_ids(monkeypatch):
@@ -90,6 +94,10 @@ def test_yolo11_maps_native_class_ids_to_application_ids(monkeypatch):
     assert result["instances"][0]["class_id"] == 0
     assert result["instances"][0]["application_class_id"] == 1
     assert result["has_foreground"] is True
+    assert result["diagnostics"]["model_task"] is None
+    assert result["diagnostics"]["raw_confidence_statistics"][
+        "max"
+    ] == pytest.approx(0.91)
 
 
 def test_yolo11_no_detections_returns_explicit_empty_mask(monkeypatch):
@@ -107,7 +115,7 @@ def test_yolo11_no_detections_returns_explicit_empty_mask(monkeypatch):
     assert np.count_nonzero(mask) == 0
     assert result["has_foreground"] is False
     assert result["instance_count"] == 0
-    assert "confidence threshold" in result["empty_mask_reason"]
+    assert "raw detection" in result["empty_mask_reason"]
 
 
 def test_attention_unet_threshold_suppresses_low_conf_foreground(
@@ -186,7 +194,9 @@ def test_yolo_rejects_non_uint8_input(monkeypatch):
 
 
 def test_adaptive_attention_preprocessing_uses_model_contract():
-    from app.services.ai.adaptive_preprocessing import prepare_attention_input
+    from app.services.ai.adaptive_preprocessing import (
+        prepare_attention_input,
+    )
 
     image = np.zeros((40, 80, 3), dtype=np.uint8)
     image[..., 0] = 255
@@ -225,3 +235,26 @@ def test_adaptive_preprocessing_rejects_float_input_without_silent_rescaling():
         assert "RGB uint8" in str(error)
     else:
         raise AssertionError("Expected unsupported float input to be rejected")
+
+
+def test_attention_auto_threshold_retains_raw_16bit_probability_map(
+    monkeypatch,
+):
+    from PIL import Image
+    monkeypatch.setattr(
+        attention_inference.ai_model_manager,
+        "attention_unet",
+        FakeAttentionModel(),
+    )
+    image = np.zeros((40, 50, 3), dtype=np.uint8)
+    result = attention_inference.run_attention_unet(image, threshold=None)
+    raw = base64.b64decode(result["probability_map"]["data"])
+    with Image.open(io.BytesIO(raw)) as probability_image:
+        probability = np.asarray(probability_image)
+    assert probability.shape == (512, 512)
+    assert probability.dtype == np.uint16
+    assert result["probability_map"]["width"] == 512
+    assert result["probability_map"]["height"] == 512
+    assert result["threshold_mode"] == "automatic_recommendation"
+    assert result["threshold"] == result["recommended_threshold"]
+    assert 0.03 <= result["recommended_threshold"] <= 0.95

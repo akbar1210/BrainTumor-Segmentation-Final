@@ -6,7 +6,6 @@ import numpy as np
 from app.services.ai.model_manager import ai_model_manager
 from app.services.ai.model_config import YOLO11_INPUT_SIZE
 from app.services.ai.preprocessing import encode_mask_png
-from app.services.ai.adaptive_preprocessing import prepare_yolo_input
 
 YOLO_CLASSES = {
     0: "Glioma",
@@ -37,6 +36,19 @@ def _to_numpy(value) -> np.ndarray:
     return np.asarray(value)
 
 
+def _image_statistics(rgb_image: np.ndarray) -> dict:
+    values = np.asarray(rgb_image, dtype=np.float32)
+    return {
+        "dtype": str(rgb_image.dtype),
+        "min": float(values.min()),
+        "max": float(values.max()),
+        "mean": float(values.mean()),
+        "std": float(values.std()),
+        "channel_means_rgb": [float(v) for v in values.mean(axis=(0, 1))],
+        "channel_stds_rgb": [float(v) for v in values.std(axis=(0, 1))],
+    }
+
+
 def run_yolo11(
     rgb_image: np.ndarray,
     confidence: float = 0.25,
@@ -45,21 +57,39 @@ def run_yolo11(
     model = ai_model_manager.yolo11
     if model is None:
         raise RuntimeError("YOLO11-Seg belum dimuat.")
+    if (
+        not isinstance(rgb_image, np.ndarray)
+        or rgb_image.ndim != 3
+        or rgb_image.shape[2] != 3
+        or rgb_image.size == 0
+    ):
+        raise ValueError(
+            "Input YOLO11 harus berupa gambar RGB 2D dengan 3 channel."
+        )
+    if rgb_image.dtype != np.uint8:
+        raise ValueError("Input YOLO11 harus berupa RGB uint8.")
+    if not np.isfinite(rgb_image).all():
+        raise ValueError(
+            "Input YOLO11 mengandung NaN atau infinity."
+        )
     if not 0.01 <= confidence <= 1.0:
         raise ValueError(
             "Confidence harus berada di antara 0.01 dan 1.0."
         )
 
-    # Validate and prepare BGR before reading dimensions; malformed inputs
-    # therefore raise a clear ValueError from the adaptive preprocessor.
-    yolo_bgr_image, input_adaptation = prepare_yolo_input(rgb_image)
     height, width = rgb_image.shape[:2]
-
     started = time.perf_counter()
     # Kaggle v11.1 obtains candidate masks with a low floor, then applies
-    # the user-controlled confidence threshold after inference.
+    # the user-controlled confidence threshold after inference. This
+    # avoids Ultralytics pre-filtering candidates before the app
+    # threshold is applied.
+    # Ultralytics treats NumPy arrays as BGR and internally converts
+    # BGR->RGB.
+    # Convert the application's RGB source explicitly to avoid channel
+    # reversal.
+    yolo_bgr = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2BGR)
     results = model.predict(
-        source=yolo_bgr_image,
+        source=yolo_bgr,
         imgsz=YOLO11_INPUT_SIZE,
         conf=0.001,
         iou=0.85,
@@ -77,26 +107,15 @@ def run_yolo11(
     boxes_obj = getattr(result, "boxes", None)
     masks_obj = getattr(result, "masks", None)
     detection_count = len(boxes_obj) if boxes_obj is not None else 0
-
-    raw_confidences = (
-        _to_numpy(boxes_obj.conf).astype(float).reshape(-1)
-        if detection_count
-        else np.asarray([], dtype=np.float32)
-    )
-    raw_classes = (
-        _to_numpy(boxes_obj.cls).astype(int).reshape(-1)
-        if detection_count
-        else np.asarray([], dtype=np.int32)
-    )
-    raw_mask_pixel_count = 0
-    raw_mask_shapes = []
-    if masks_obj is not None and getattr(masks_obj, "data", None) is not None:
-        raw_masks = _to_numpy(masks_obj.data)
-        raw_mask_shapes = [list(raw_masks.shape)]
-        if raw_masks.ndim == 3:
-            raw_mask_pixel_count = int(
-                np.count_nonzero(raw_masks >= 0.5)
-            )
+    model_names = getattr(model, "names", {})
+    model_task = getattr(model, "task", None)
+    raw_confidences = []
+    raw_class_ids = []
+    raw_boxes = []
+    if detection_count > 0:
+        raw_confidences = _to_numpy(boxes_obj.conf).astype(float).reshape(-1)
+        raw_class_ids = _to_numpy(boxes_obj.cls).astype(int).reshape(-1)
+        raw_boxes = _to_numpy(boxes_obj.xyxy).astype(float).tolist()
 
     semantic_mask = np.zeros((height, width), dtype=np.uint8)
     instances = []
@@ -110,8 +129,8 @@ def run_yolo11(
 
     if detection_count > 0:
         masks = _to_numpy(masks_obj.data)
-        classes = raw_classes
-        confidences = raw_confidences
+        classes = _to_numpy(boxes_obj.cls).astype(int).reshape(-1)
+        confidences = _to_numpy(boxes_obj.conf).astype(float).reshape(-1)
         boxes = _to_numpy(boxes_obj.xyxy).astype(float)
 
         if not (
@@ -127,13 +146,14 @@ def run_yolo11(
             )
 
         # Highest-confidence instance claims overlapping pixels first.
-        order = np.argsort(
-            -(confidences * np.sqrt(np.maximum(1.0, np.asarray([
-                np.count_nonzero(np.asarray(m, dtype=np.float32) >= 0.5)
-                for m in masks
-            ], dtype=np.float32)))),
-            kind="stable",
+        area_scores = np.asarray([
+            np.count_nonzero(np.asarray(m, dtype=np.float32) >= 0.5)
+            for m in masks
+        ], dtype=np.float32)
+        priority_scores = confidences * np.sqrt(
+            np.maximum(1.0, area_scores)
         )
+        order = np.argsort(-priority_scores, kind="stable")
         for source_index in order:
             # The slider is a post-inference filter, matching Kaggle's
             # low-confidence candidate collection followed by class filtering.
@@ -179,12 +199,19 @@ def run_yolo11(
                 cv2.MORPH_CLOSE,
                 np.ones((5, 5), dtype=np.uint8),
             )
-            component_count, component_labels, component_stats, _ = (
-                cv2.connectedComponentsWithStats(binary_mask, connectivity=8)
+            (
+                component_count,
+                component_labels,
+                component_stats,
+                _,
+            ) = cv2.connectedComponentsWithStats(
+                binary_mask, connectivity=8
             )
             cleaned = np.zeros_like(binary_mask)
             for component_id in range(1, component_count):
-                if int(component_stats[component_id, cv2.CC_STAT_AREA]) >= 30:
+                if int(
+                    component_stats[component_id, cv2.CC_STAT_AREA]
+                ) >= 30:
                     cleaned[component_labels == component_id] = 1
             binary_mask = cleaned
             pixel_count = int(np.count_nonzero(binary_mask))
@@ -200,7 +227,9 @@ def run_yolo11(
                 "class_id": yolo_class_id,
                 "application_class_id": app_class_id,
                 "class_name": YOLO_CLASSES[yolo_class_id],
-                "confidence": round(float(confidences[source_index]), 6),
+                "confidence": round(
+                    float(confidences[source_index]), 6
+                ),
                 "pixel_count": pixel_count,
                 "area_percentage": round(
                     pixel_count / (width * height) * 100,
@@ -274,38 +303,46 @@ def run_yolo11(
             None
             if has_foreground
             else (
-                "Tidak ada instance yang melewati confidence threshold "
-                f"{confidence:.2f}."
+                "YOLO tidak menghasilkan raw detection pada confidence floor "
+                "0.001 setelah preprocessing dan NMS."
+                if detection_count == 0
+                else (
+                    "Tidak ada instance yang melewati confidence threshold "
+                    f"{confidence:.2f} atau lolos validasi mask."
+                )
             )
         ),
         "diagnostics": {
             "input_shape": [height, width, 3],
-            "input_color_order": "RGB",
-            "yolo_source_color_order": "BGR",
-            "input_adaptation": input_adaptation,
-            "input_dtype": str(rgb_image.dtype),
-            "input_channel_means_rgb": [
-                round(float(value), 4)
-                for value in rgb_image.mean(axis=(0, 1))
+            "input_image_statistics": _image_statistics(rgb_image),
+            "model_task": model_task,
+            "model_names": model_names,
+            "raw_confidence_statistics": (
+                {
+                    "min": float(np.min(raw_confidences)),
+                    "max": float(np.max(raw_confidences)),
+                    "mean": float(np.mean(raw_confidences)),
+                    "median": float(np.median(raw_confidences)),
+                }
+                if len(raw_confidences)
+                else None
+            ),
+            "raw_candidates": [
+                {
+                    "confidence": float(conf),
+                    "class_id": int(class_id),
+                    "box_xyxy": [float(v) for v in box],
+                }
+                for conf, class_id, box in zip(
+                    raw_confidences, raw_class_ids, raw_boxes
+                )
             ],
+            "input_color_order": (
+                "RGB source converted to BGR for Ultralytics NumPy input"
+            ),
             "inference_size": YOLO11_INPUT_SIZE,
             "confidence_threshold": confidence,
             "raw_detection_count": detection_count,
-            "raw_confidence_max": (
-                round(float(raw_confidences.max()), 6)
-                if raw_confidences.size else None
-            ),
-            "raw_confidence_min": (
-                round(float(raw_confidences.min()), 6)
-                if raw_confidences.size else None
-            ),
-            "raw_confidences": [
-                round(float(value), 6)
-                for value in raw_confidences.tolist()
-            ],
-            "raw_class_ids": [int(value) for value in raw_classes.tolist()],
-            "raw_mask_shapes": raw_mask_shapes,
-            "raw_mask_foreground_pixels_at_0_5": raw_mask_pixel_count,
             "valid_instance_count": len(instances),
             "foreground_pixel_count": int(
                 np.count_nonzero(semantic_mask)

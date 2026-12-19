@@ -9,6 +9,7 @@ RequestedModel = Literal[
     "attention_unet",
     "yolo11_seg",
     "both",
+    "ensemble",
 ]
 
 
@@ -23,8 +24,8 @@ class InferenceJobCreate(BaseModel):
         le=1.0,
     )
 
-    attention_threshold: float = Field(
-        default=0.50,
+    attention_threshold: float | None = Field(
+        default=None,
         ge=0.01,
         le=1.0,
     )

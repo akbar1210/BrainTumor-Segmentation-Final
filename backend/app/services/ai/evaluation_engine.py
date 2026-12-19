@@ -22,6 +22,7 @@ from app.services.ai.evaluation_metrics import (
 PREDICTION_MODELS = {
     "attention_unet",
     "yolo11_seg",
+    "combined",
 }
 
 GROUND_TRUTH_TYPES = {

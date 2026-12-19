@@ -276,6 +276,37 @@ function coerceClassStatistic(
    MAIN PAGE
 ========================================================= */
 
+
+async function thresholdProbabilityPng(base64: string, threshold: number, targetWidth: number, targetHeight: number): Promise<{ data: string; hasForeground: boolean }> {
+  const image = new Image();
+  image.src = `data:image/png;base64,${base64}`;
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error("Probability map tidak dapat dibaca browser."));
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = targetWidth || image.naturalWidth;
+  canvas.height = targetHeight || image.naturalHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Canvas 2D tidak tersedia untuk threshold mask.");
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  let hasForeground = false;
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const foreground = pixels.data[i] / 255 > threshold;
+    const value = foreground ? 255 : 0;
+    if (foreground) hasForeground = true;
+    pixels.data[i] = value;
+    pixels.data[i + 1] = value;
+    pixels.data[i + 2] = value;
+    pixels.data[i + 3] = 255;
+  }
+  context.putImageData(pixels, 0, 0);
+  return { data: canvas.toDataURL("image/png").split(",")[1], hasForeground };
+}
+
 export default function SegmentationPage() {
   const { user } = useAuth();
 
@@ -363,20 +394,25 @@ export default function SegmentationPage() {
   const [yoloResult, setYoloResult] =
     useState<InferenceResult | null>(null);
 
+  const [ensembleResult, setEnsembleResult] =
+    useState<InferenceResult | null>(null);
+
+  const [automaticAttentionThreshold, setAutomaticAttentionThreshold] = useState(true);
+
   const [attentionThreshold, setAttentionThreshold] = useState(() => {
     try {
-      const value = Number(localStorage.getItem("bts_default_attention_threshold"));
+      const value = Number(localStorage.getItem("bts_attention_foreground_threshold_v3"));
       return Number.isFinite(value) && value >= 0.01 && value <= 1
         ? value
-        : 0.50;
+        : 0.03;
     } catch {
-      return 0.50;
+      return 0.03;
     }
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem("bts_default_attention_threshold", String(attentionThreshold));
+      localStorage.setItem("bts_attention_foreground_threshold_v3", String(attentionThreshold));
     } catch {
       // Preferensi lokal opsional.
     }
@@ -969,7 +1005,7 @@ export default function SegmentationPage() {
 
   async function runWorkerInference(
     imageId: string,
-    requestedModel: "attention_unet" | "yolo11_seg" | "both",
+    requestedModel: "attention_unet" | "yolo11_seg" | "both" | "ensemble",
     confidenceValue: number,
     attentionThresholdValue: number,
   ): Promise<SegmentationDetail[]> {
@@ -977,7 +1013,7 @@ export default function SegmentationPage() {
       image_id: imageId,
       requested_model: requestedModel,
       confidence: confidenceValue,
-      attention_threshold: attentionThresholdValue,
+      attention_threshold: automaticAttentionThreshold ? null : attentionThresholdValue,
       dataset_version_image_id: selectedProvenanceId || null,
     });
 
@@ -1061,7 +1097,8 @@ export default function SegmentationPage() {
 
     if (
       detail.model_name !== "attention_unet" &&
-      detail.model_name !== "yolo11_seg"
+      detail.model_name !== "yolo11_seg" &&
+      detail.model_name !== "combined"
     ) {
       throw new Error(
         `Nama model pada hasil segmentasi tidak dikenali: ${String(detail.model_name)}.`,
@@ -1092,6 +1129,8 @@ export default function SegmentationPage() {
       model_key: modelKey,
       inference_time_ms: detail.inference_time_ms ?? undefined,
       confidence: detail.confidence ?? undefined,
+      probability_map: parameters.probability_map as InferenceResult["probability_map"],
+      recommended_threshold: Number(parameters.recommended_threshold ?? NaN),
       mask: {
         format: "PNG",
         encoding: "base64",
@@ -1104,6 +1143,30 @@ export default function SegmentationPage() {
       class_statistics: classStatistics,
       detected_classes: detected,
     };
+  }
+
+  async function handleAttentionThresholdChange(value: number) {
+    setAutomaticAttentionThreshold(false);
+    setAttentionThreshold(value);
+    const probabilityData = attentionResult?.probability_map?.data;
+    if (!probabilityData) return;
+    try {
+      const targetWidth = Number(attentionResult?.mask?.width ?? selectedImage?.width ?? 512);
+      const targetHeight = Number(attentionResult?.mask?.height ?? selectedImage?.height ?? 512);
+      const thresholded = await thresholdProbabilityPng(probabilityData, value, targetWidth, targetHeight);
+      setAttentionResult((current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          mask: current.mask ? { ...current.mask, data: thresholded.data } : current.mask,
+          mask_png_base64: thresholded.data,
+          mask_base64: thresholded.data,
+          has_foreground: thresholded.hasForeground,
+        };
+      });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Gagal menerapkan threshold ke probability map.");
+    }
   }
 
   /* =======================================================
@@ -1123,7 +1186,8 @@ export default function SegmentationPage() {
       const detail = details.find((item) => item.model_name === "attention_unet") ?? details[0];
       if (!detail?.mask_png_base64) throw new Error("Hasil Attention U-Net tidak memiliki file mask.");
       setAttentionResult(detailToInferenceResult(detail, selectedImage));
-      setYoloResult(null); setStoredMask(null); setStoredDetail(null);
+      if (automaticAttentionThreshold && typeof detail.parameters?.recommended_threshold === "number") setAttentionThreshold(detail.parameters.recommended_threshold);
+      setYoloResult(null); setEnsembleResult(null); setStoredMask(null); setStoredDetail(null);
       setMessage("Attention U-Net selesai. Mask telah disimpan otomatis dan tersedia di Segmentation History.");
       await loadHistoryForImage(imageId);
     } catch (err) {
@@ -1146,7 +1210,7 @@ export default function SegmentationPage() {
       const detail = details.find((item) => item.model_name === "yolo11_seg") ?? details[0];
       if (!detail?.mask_png_base64) throw new Error("Hasil YOLO11-Seg tidak memiliki file mask.");
       setYoloResult(detailToInferenceResult(detail, selectedImage));
-      setAttentionResult(null); setStoredMask(null); setStoredDetail(null);
+      setAttentionResult(null); setEnsembleResult(null); setStoredMask(null); setStoredDetail(null);
       setMessage("YOLO11-Seg selesai. Mask telah disimpan otomatis dan tersedia di Segmentation History.");
       await loadHistoryForImage(imageId);
     } catch (err) {
@@ -1172,12 +1236,41 @@ export default function SegmentationPage() {
         throw new Error("Job selesai tetapi hasil kedua model tidak lengkap.");
       }
       setAttentionResult(detailToInferenceResult(attention, selectedImage));
+      if (automaticAttentionThreshold && typeof attention.parameters?.recommended_threshold === "number") setAttentionThreshold(attention.parameters.recommended_threshold);
       setYoloResult(detailToInferenceResult(yolo, selectedImage));
+      setEnsembleResult(null);
       setStoredMask(null); setStoredDetail(null);
       setMessage("Kedua model selesai. Hasil masing-masing telah disimpan dan ditampilkan sebagai overlay.");
       await loadHistoryForImage(imageId);
     } catch (err) {
       if (selectedMRIRef.current === imageId) setError(getErrorMessage(err, "Perbandingan model gagal."));
+    } finally {
+      if (selectedMRIRef.current === imageId) { setLoadingCompare(false); setInferenceProgress(0); setInferenceStage(""); }
+    }
+  }
+
+  async function handleEnsembleInference() {
+    const imageId = selectedMRI;
+    if (!imageId) { setError("Pilih MRI terlebih dahulu."); return; }
+    if (!canRunInference) { setError("Role akun ini tidak memiliki izin inference."); return; }
+    setError(null); setMessage(null); setLoadingCompare(true);
+    setInferenceProgress(0); setInferenceStage("Menjalankan Ensemble");
+    try {
+      const details = await runWorkerInference(imageId, "ensemble", confidence, attentionThreshold);
+      if (selectedMRIRef.current !== imageId) return;
+      const detail = details.find((item) => item.model_name === "combined");
+      const attention = details.find((item) => item.model_name === "attention_unet");
+      const yolo = details.find((item) => item.model_name === "yolo11_seg");
+      if (!detail?.mask_png_base64 || !attention?.mask_png_base64 || !yolo?.mask_png_base64) throw new Error("Ensemble tidak mengembalikan ketiga hasil model yang diperlukan.");
+      setAttentionResult(detailToInferenceResult(attention, selectedImage));
+      setYoloResult(detailToInferenceResult(yolo, selectedImage));
+      if (automaticAttentionThreshold && typeof attention.parameters?.recommended_threshold === "number") setAttentionThreshold(attention.parameters.recommended_threshold);
+      setEnsembleResult(detailToInferenceResult(detail, selectedImage));
+      setStoredMask(null); setStoredDetail(null);
+      setMessage("Ensemble selesai: hanya irisan foreground Attention U-Net dan instance YOLO yang dipertahankan.");
+      await loadHistoryForImage(imageId);
+    } catch (err) {
+      if (selectedMRIRef.current === imageId) setError(getErrorMessage(err, "Inference Ensemble gagal."));
     } finally {
       if (selectedMRIRef.current === imageId) { setLoadingCompare(false); setInferenceProgress(0); setInferenceStage(""); }
     }
@@ -2007,12 +2100,16 @@ export default function SegmentationPage() {
           {canRunInference ? (
             <div className="mt-5 space-y-5">
               <div>
+                <label className="mb-2 flex items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" checked={automaticAttentionThreshold} onChange={(event) => setAutomaticAttentionThreshold(event.target.checked)} />
+                  Gunakan rekomendasi threshold otomatis (Otsu)
+                </label>
                 <div className="mb-2 flex items-center justify-between">
                   <label className="text-sm font-medium text-slate-700">
-                    Attention U-Net foreground threshold
+                    Attention U-Net tumor foreground threshold
                   </label>
                   <span className="text-sm font-bold text-slate-800">
-                    {attentionThreshold.toFixed(2)}
+                    {automaticAttentionThreshold ? "AUTO" : attentionThreshold.toFixed(2)}
                   </span>
                 </div>
                 <input
@@ -2021,12 +2118,13 @@ export default function SegmentationPage() {
                   max="1"
                   step="0.01"
                   value={attentionThreshold}
-                  onChange={(event) => setAttentionThreshold(Number(event.target.value))}
-                  disabled={isInferenceRunning}
+                  onChange={(event) => { void handleAttentionThresholdChange(Number(event.target.value)); }}
+                  disabled={isInferenceRunning || automaticAttentionThreshold}
                   className="w-full accent-violet-600"
                 />
                 <p className="mt-1 text-xs text-slate-500">
-                  Piksel diberi label kelas foreground dengan probabilitas tertinggi jika nilainya mencapai threshold. Default 0.50.
+                  Slider menerapkan threshold ke probability map tersimpan tanpa menjalankan inference ulang. Untuk mempertahankan mask hasil threshold terbaru ke riwayat, simpan sebagai versi anotasi setelah pemeriksaan.
+                  Attention U-Net mengikuti pipeline evaluasi v11.1: probabilitas foreground = 1 - probabilitas Background. Background tidak dihitung sebagai deteksi tumor. Default threshold 0.03; kalibrasi final tetap perlu diverifikasi terhadap hasil cross-validation.
                 </p>
               </div>
 
@@ -2055,7 +2153,7 @@ export default function SegmentationPage() {
                 />
 
                 <p className="mt-1 text-xs text-slate-500">
-                  Nilai default YOLO11-Seg adalah 0.25.
+Nilai default YOLO11-Seg adalah 0.25.
                 </p>
               </div>
 
@@ -2117,6 +2215,14 @@ export default function SegmentationPage() {
                     ? "Comparing..."
                     : "Run Both Models"}
                 </button>
+                <button
+                  type="button"
+                  onClick={handleEnsembleInference}
+                  disabled={!hasSelectedMRI || loadingPreview || isInferenceRunning}
+                  className="rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Run Ensemble
+                </button>
               </div>
             </div>
           ) : (
@@ -2176,7 +2282,7 @@ export default function SegmentationPage() {
                 title="Attention U-Net"
                 imageUrl={previewUrl}
                 maskBase64={attentionMask}
-                labelSchema="binary_foreground"
+                labelSchema="with_background"
                 loading={
                   loadingPreview ||
                   loadingAttention ||
@@ -2241,6 +2347,20 @@ export default function SegmentationPage() {
             </div>
           </div>
         </section>
+
+        {attentionResult?.probability_map?.data && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h3 className="font-semibold text-slate-900">Attention U-Net · Foreground probability map</h3>
+            <p className="mt-1 text-xs text-slate-500">16-bit grayscale PNG dari 1 − P(background). Rekomendasi Otsu: {Number(attentionResult.recommended_threshold ?? attentionThreshold).toFixed(3)}.</p>
+            <img className="mt-3 max-h-[520px] w-full rounded-lg bg-black object-contain" src={`data:image/png;base64,${attentionResult.probability_map.data}`} alt="Attention U-Net foreground probability map" />
+          </section>
+        )}
+        {ensembleResult && (
+          <section className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
+            <SegmentationViewer title="Ensemble · Attention U-Net ∩ YOLO11-Seg" imageUrl={previewUrl} maskBase64={extractMask(ensembleResult)} labelSchema="with_background" loading={loadingCompare} />
+            <p className="mt-2 text-xs text-slate-500">Irisan konservatif; jika kedua model tidak sepakat, piksel tidak dimasukkan ke mask.</p>
+          </section>
+        )}
 
         {/* MODEL STATISTICS */}
 
@@ -2432,7 +2552,7 @@ export default function SegmentationPage() {
             <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">
-                  Interactive Segmentation Workspace
+                  Tumor Analysis Workspace
                 </p>
 
                 <h2 className="mt-1 text-xl font-bold text-slate-900">

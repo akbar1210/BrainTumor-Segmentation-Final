@@ -57,7 +57,7 @@ through the bootstrap procedure or an administrator.
 2. Set `DATABASE_URL` to a PostgreSQL database and create a strong random
    `JWT_SECRET_KEY` (at least 64 random characters for production).
 3. For local storage set `MRI_STORAGE_BACKEND=local`.
-4. For the supplied model files set `AI_MODEL_SOURCE=local`.
+4. The API/worker load checkpoints only from the fixed `model-files/` paths; no Hugging Face or Kaggle checkpoint fallback is used.
 5. Activate your Python virtual environment and install:
 
    ```powershell

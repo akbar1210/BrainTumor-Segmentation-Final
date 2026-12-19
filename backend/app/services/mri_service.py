@@ -1,4 +1,3 @@
-
 import hashlib
 import io
 import logging
@@ -33,8 +32,11 @@ logger = logging.getLogger(__name__)
 # ============================================================
 
 ALLOWED_FORMATS = {
-    "PNG": "image/png",
-    "JPEG": "image/jpeg",
+    "PNG": {"mime_type": "image/png", "extension": ".png"},
+    "JPEG": {"mime_type": "image/jpeg", "extension": ".jpg"},
+    "WEBP": {"mime_type": "image/webp", "extension": ".webp"},
+    "BMP": {"mime_type": "image/bmp", "extension": ".bmp"},
+    "TIFF": {"mime_type": "image/tiff", "extension": ".tiff"},
 }
 
 
@@ -87,8 +89,7 @@ def validate_image_content(
     Memvalidasi format, dimensi, dan integritas gambar MRI.
 
     Format yang didukung:
-        - PNG
-        - JPEG
+        - PNG, JPEG, WEBP, BMP, TIFF
 
     Tidak menyimpan file ke disk.
 
@@ -128,7 +129,8 @@ def validate_image_content(
                             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
                         ),
                         detail=(
-                            "Format yang didukung hanya PNG dan JPEG."
+                            "Format yang didukung: "
+                            "PNG, JPG/JPEG, WEBP, BMP, TIFF."
                         ),
                     )
 
@@ -288,19 +290,10 @@ async def validate_and_store_mri(
     # 4. Generate unique storage filename
     # --------------------------------------------------------
 
-    extension = (
-        "jpg"
-        if image_format == "JPEG"
-        else "png"
-    )
-
-    stored_filename = (
-        f"{uuid.uuid4().hex}.{extension}"
-    )
-
-    mime_type = ALLOWED_FORMATS[
-        image_format
-    ]
+    format_metadata = ALLOWED_FORMATS[image_format]
+    extension = format_metadata["extension"]
+    stored_filename = f"{uuid.uuid4().hex}{extension}"
+    mime_type = format_metadata["mime_type"]
 
     # --------------------------------------------------------
     # 5. Store MRI through configured storage backend
@@ -322,8 +315,12 @@ async def validate_and_store_mri(
         ValueError,
         OSError,
     ) as error:
-        # Log only the sanitized storage-layer message; never log credentials.
-        logger.warning("MRI storage upload failed: %s", str(error))
+        # Log only the sanitized storage-layer message;
+        # never log credentials.
+        logger.warning(
+            "MRI storage upload failed: %s",
+            str(error),
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="MRI storage sedang tidak dapat diakses.",

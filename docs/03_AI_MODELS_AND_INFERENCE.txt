@@ -1,15 +1,17 @@
 KONFIGURASI MODEL DAN ALUR INFERENCE
 
 MODEL 1 - ATTENTION U-NET
-- File lokal (opsional): model-files/attention_unet/model.keras
-- Repository Hugging Face dan filename diambil dari backend/.env.
+- Checkpoint wajib: model-files/attention_unet/model.keras
+- Checkpoint hanya dimuat dari folder proyek; tidak ada fallback unduhan eksternal.
 - File: model.keras
 - Ukuran input: 512 x 512
 - Bentuk input: (batch, 512, 512, 3)
 - Tipe input: float32
 - Normalisasi runtime: RGB float32 dibagi 255.0
-- Output: 4 channel kelas semantik
-- Mapping: 0 Background, 1 Glioma, 2 Meningioma, 3 Pituitary
+- Output checkpoint diperiksa dari konfigurasi Keras: Conv2D 4 channel diikuti softmax.
+- Interpretasi foreground aplikasi: 1 - P(background), dengan channel 0 sebagai background dan channel 1-3 dipool sebagai foreground binary. Output tidak dipresentasikan sebagai tiga kelas tumor terpisah oleh Attention U-Net.
+- Probability map 16-bit PNG 512×512 dipertahankan untuk threshold ulang tanpa inference ulang; probability map di-resize ke ukuran MRI pada frontend untuk preview mask.
+- Threshold otomatis Otsu hanya rekomendasi awal; pengguna dapat mengatur threshold manual.
 - Resize mask ke ukuran MRI asli menggunakan nearest-neighbor.
 
 Checkpoint .keras berisi konfigurasi layer AttentionGate. Model manager
@@ -17,15 +19,20 @@ mengimpor custom layer secara lazy ketika model dimuat. Model runtime tetap
 harus diuji dengan TensorFlow/Keras versi yang sesuai.
 
 MODEL 2 - YOLO11-SEG
-- File lokal (opsional): model-files/yolo11_seg/best.pt
-- Repository Hugging Face dan filename diambil dari backend/.env.
+- Checkpoint wajib: model-files/yolo11_seg/best.pt
+- Checkpoint hanya dimuat dari folder proyek; tidak ada fallback unduhan eksternal.
 - File: best.pt
 - Task harus segment.
 - Ukuran inferensi: 640.
 - Confidence default: 0.25.
 - Kelas native: 0 Glioma, 1 Meningioma, 2 Pituitary.
 - Mapping ke ID aplikasi: 0->1, 1->2, 2->3.
-- Hasil instance mask digabung menjadi semantic mask 4 label.
+- Hasil instance mask digabung menjadi semantic mask 4 label. Input RGB dikonversi ke BGR sebelum Ultralytics NumPy inference.
+- Confidence floor 0.001 dipakai untuk mengambil kandidat; confidence threshold pengguna diterapkan setelah inference. Instance mask diproses pada resolusi native, dibersihkan, lalu digabung berdasarkan urutan prioritas confidence-area.
+
+ENSEMBLE
+- Mode `ensemble` menjalankan kedua model dan mempertahankan kelas YOLO hanya pada piksel yang juga ditandai foreground oleh Attention U-Net (irisan ketat).
+- Kelas tidak ditebak dari Attention U-Net. Jika tidak ada irisan, mask ensemble tetap kosong.
 - Metadata instance menyimpan kelas, confidence, area, bounding box, dan mask.
 
 ALUR DATA
@@ -53,8 +60,7 @@ PREPROCESSING
 - Preview research dapat melakukan normalization, contrast, denoise, grayscale,
   atau resize untuk eksplorasi.
 - Preview Attention U-Net merekonstruksi tensor input model untuk display.
-- Preview YOLO tetap mempertahankan gambar RGB sumber; Ultralytics mengelola
-  letterbox dan normalisasi internal.
+- Preview YOLO memakai gambar RGB sumber yang dikonversi eksplisit ke BGR untuk input NumPy Ultralytics; Ultralytics mengelola letterbox dan normalisasi internal.
 - Jangan mengubah original MRI. Setiap hasil preprocessing harus diperlakukan
   sebagai artefak turunan dan jangan menggantikan file sumber.
 

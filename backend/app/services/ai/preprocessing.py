@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.services.mri_storage_backend import read_mri_bytes
 
@@ -19,6 +19,7 @@ SUPPORTED_FORMATS = {
     ".bmp",
     ".tif",
     ".tiff",
+    ".webp",
 }
 
 MAX_IMAGE_PIXELS = 40_000_000
@@ -83,7 +84,7 @@ def load_mri_image(
     processing pipeline does not depend on local file paths.
 
     Supported formats:
-        PNG, JPG, JPEG, BMP, TIFF
+        PNG, JPG, JPEG, WEBP, BMP, TIFF
 
     Supported storage:
         Blomp URI
@@ -108,14 +109,19 @@ def load_mri_image(
             )
 
         with Image.open(BytesIO(image_bytes)) as source:
+            if getattr(source, "n_frames", 1) != 1:
+                raise ValueError(
+                    "Gambar multi-frame/animasi tidak didukung "
+                    "sebagai MRI 2D."
+                )
 
+            # Honor camera/scanner orientation metadata before
+            # inference.
+            source = ImageOps.exif_transpose(source)
             width, height = source.size
 
             if width < 1 or height < 1:
-                raise ValueError(
-                    "Ukuran gambar MRI tidak valid."
-                )
-
+                raise ValueError("Ukuran gambar MRI tidak valid.")
             if width * height > MAX_IMAGE_PIXELS:
                 raise ValueError(
                     "Dimensi gambar terlalu besar. "
@@ -123,11 +129,84 @@ def load_mri_image(
                 )
 
             source.load()
+            if source.mode in {"P", "CMYK", "YCbCr", "LAB"}:
+                source = source.convert("RGB")
+            raw = np.asarray(source)
 
-            rgb = np.asarray(
-                source.convert("RGB"),
-                dtype=np.uint8,
-            ).copy()
+            # Pillow's direct convert('RGB') can clip 16-bit/integer
+            # MRI grayscale values. Scale non-8-bit scalar images
+            # using a robust display window while leaving ordinary
+            # uint8 RGB unchanged.
+            if raw.ndim == 2 or (
+                raw.ndim == 3 and raw.shape[-1] == 1
+            ):
+                plane_raw = np.asarray(raw.squeeze())
+                if plane_raw.dtype == np.uint8:
+                    # Preserve the training-time intensity scale
+                    # for ordinary 8-bit grayscale scans; do not
+                    # auto-contrast them.
+                    display = plane_raw.copy()
+                else:
+                    plane = np.asarray(
+                        plane_raw, dtype=np.float32
+                    )
+                    finite = np.isfinite(plane)
+                    if not finite.any():
+                        raise ValueError(
+                            "Citra MRI tidak memiliki "
+                            "intensitas finite."
+                        )
+                    lo, hi = np.percentile(
+                        plane[finite], [0.5, 99.5]
+                    )
+                    if hi <= lo:
+                        lo = float(np.min(plane[finite]))
+                        hi = float(np.max(plane[finite]))
+                    if hi <= lo:
+                        display = np.zeros(
+                            plane.shape, dtype=np.uint8
+                        )
+                    else:
+                        display = np.clip(
+                            (plane - lo)
+                            * (255.0 / (hi - lo)),
+                            0,
+                            255,
+                        )
+                        display[~finite] = 0
+                        display = display.astype(np.uint8)
+                rgb = np.repeat(display[..., None], 3, axis=2)
+            elif raw.ndim == 3 and raw.shape[-1] >= 3:
+                rgb_data = raw[..., :3]
+                if rgb_data.dtype != np.uint8:
+                    rgb_float = np.asarray(
+                        rgb_data, dtype=np.float32
+                    )
+                    finite = np.isfinite(rgb_float)
+                    if not finite.all():
+                        rgb_float = np.where(
+                            finite, rgb_float, 0.0
+                        )
+                    lo, hi = np.percentile(
+                        rgb_float, [0.5, 99.5]
+                    )
+                    if hi <= lo:
+                        rgb = np.zeros(
+                            rgb_float.shape, dtype=np.uint8
+                        )
+                    else:
+                        rgb = np.clip(
+                            (rgb_float - lo)
+                            * (255.0 / (hi - lo)),
+                            0,
+                            255,
+                        ).astype(np.uint8)
+                else:
+                    rgb = rgb_data.copy()
+            else:
+                rgb = np.asarray(
+                    source.convert("RGB"), dtype=np.uint8
+                ).copy()
 
     except FileNotFoundError:
         raise

@@ -17,6 +17,18 @@ ALLOWED_FORMATS = {
         "extension": ".jpg",
         "mime_type": "image/jpeg",
     },
+    "WEBP": {
+        "extension": ".webp",
+        "mime_type": "image/webp",
+    },
+    "BMP": {
+        "extension": ".bmp",
+        "mime_type": "image/bmp",
+    },
+    "TIFF": {
+        "extension": ".tiff",
+        "mime_type": "image/tiff",
+    },
 }
 
 
@@ -42,7 +54,7 @@ def validate_mri_image(
 
             if image_format not in ALLOWED_FORMATS:
                 raise MRIValidationError(
-                    "Format gambar harus PNG atau JPEG."
+                    "Format gambar harus PNG, JPEG, WEBP, BMP, atau TIFF."
                 )
 
             width, height = image.size

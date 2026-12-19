@@ -59,7 +59,10 @@ type RefinementOperation =
   | "opening"
   | "closing"
   | "smoothing"
+  | "fill-holes"
   | "remove-small";
+
+type EditorMode = "refinement" | "polygon";
 
 interface Point {
   x: number;
@@ -894,6 +897,62 @@ function removeSmallComponents(
   return output;
 }
 
+function fillEnclosedHoles(
+  mask: MaskBuffer,
+  width: number,
+  height: number,
+  targetClass: TumorClass,
+): MaskBuffer {
+  const output = mask.slice();
+  const visited = new Uint8Array(mask.length);
+  const queue = new Int32Array(mask.length);
+
+  for (let start = 0; start < mask.length; start += 1) {
+    if (visited[start] || mask[start] !== 0) continue;
+
+    let head = 0;
+    let tail = 0;
+    let touchesBorder = false;
+    queue[tail++] = start;
+    visited[start] = 1;
+
+    while (head < tail) {
+      const current = queue[head++];
+      const x = current % width;
+      const y = Math.floor(current / width);
+
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+        touchesBorder = true;
+      }
+
+      const neighbors = [
+        current - 1,
+        current + 1,
+        current - width,
+        current + width,
+      ];
+
+      for (const next of neighbors) {
+        if (next < 0 || next >= mask.length || visited[next]) continue;
+        const nx = next % width;
+        const ny = Math.floor(next / width);
+        if (Math.abs(nx - x) + Math.abs(ny - y) !== 1) continue;
+        if (mask[next] !== 0) continue;
+        visited[next] = 1;
+        queue[tail++] = next;
+      }
+    }
+
+    if (!touchesBorder) {
+      for (let index = 0; index < tail; index += 1) {
+        output[queue[index]] = targetClass;
+      }
+    }
+  }
+
+  return output;
+}
+
 function applyMajoritySmoothing(
   mask: MaskBuffer,
   width: number,
@@ -996,6 +1055,9 @@ export default function SegmentationEditor({
     useState<TumorClass>(1);
 
   const [tool, setTool] = useState<EditorTool>(initialTool);
+  const [editorMode, setEditorMode] = useState<EditorMode>(
+    initialTool === "polygon" ? "polygon" : "refinement",
+  );
 
   const [brushSize, setBrushSize] =
     useState(DEFAULT_BRUSH_SIZE);
@@ -1533,10 +1595,51 @@ export default function SegmentationEditor({
       return;
     }
 
-    setSelectedVertexIndex(null);
+    // Clicking close to an edge inserts a new vertex into the
+    // currently closed polygon. This keeps the polygon editor
+    // useful after the initial contour has been completed.
+    let nearestEdge = -1;
+    let nearestEdgeDistance = POLYGON_VERTEX_RADIUS / zoom;
 
+    for (let index = 0; index < polygonPoints.length; index += 1) {
+      const start = polygonPoints[index];
+      const end = polygonPoints[(index + 1) % polygonPoints.length];
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const lengthSquared = dx * dx + dy * dy;
+      const projection = lengthSquared > 0
+        ? Math.max(0, Math.min(1, (
+            (point.x - start.x) * dx +
+            (point.y - start.y) * dy
+          ) / lengthSquared))
+        : 0;
+      const projected = {
+        x: start.x + projection * dx,
+        y: start.y + projection * dy,
+      };
+      const edgeDistance = distanceBetween(point, projected);
+
+      if (edgeDistance < nearestEdgeDistance) {
+        nearestEdgeDistance = edgeDistance;
+        nearestEdge = index;
+      }
+    }
+
+    if (nearestEdge >= 0) {
+      const insertedIndex = nearestEdge + 1;
+      setPolygonPoints((current) => [
+        ...current.slice(0, insertedIndex),
+        point,
+        ...current.slice(insertedIndex),
+      ]);
+      setSelectedVertexIndex(insertedIndex);
+      setPolygonMessage("Vertex baru ditambahkan. Geser titik untuk menyesuaikan kontur.");
+      return;
+    }
+
+    setSelectedVertexIndex(null);
     setPolygonMessage(
-      "Klik pada titik polygon untuk menggesernya.",
+      "Klik vertex untuk memindahkan, atau klik dekat garis kontur untuk menambahkan vertex.",
     );
   };
 
@@ -1818,6 +1921,15 @@ export default function SegmentationEditor({
 
       if (operation === "smoothing") {
         next = applyMajoritySmoothing(
+          current,
+          imageWidth,
+          imageHeight,
+          selectedClass,
+        );
+      }
+
+      if (operation === "fill-holes") {
+        next = fillEnclosedHoles(
           current,
           imageWidth,
           imageHeight,
@@ -2211,7 +2323,7 @@ export default function SegmentationEditor({
           </h2>
 
           <p className="text-xs text-slate-400">
-            Interactive Segmentation Workspace
+            Tumor Analysis Workspace
           </p>
         </div>
 
@@ -2229,8 +2341,45 @@ export default function SegmentationEditor({
       {/* TOOLBAR */}
 
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-700 bg-slate-900 px-4 py-3">
+        <div className="flex items-center gap-1 rounded-lg border border-slate-700 p-1">
+          <button
+            type="button"
+            onClick={() => {
+              cancelPolygon();
+              setEditorMode("refinement");
+              setTool("brush");
+            }}
+            disabled={loading || saving}
+            className={`rounded-md px-3 py-2 text-xs font-semibold ${
+              editorMode === "refinement"
+                ? "bg-emerald-700 text-white"
+                : "text-slate-300 hover:bg-slate-800"
+            }`}
+          >
+            Mask Refinement
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditorMode("polygon");
+              startNewPolygon();
+            }}
+            disabled={loading || saving}
+            className={`rounded-md px-3 py-2 text-xs font-semibold ${
+              editorMode === "polygon"
+                ? "bg-purple-700 text-white"
+                : "text-slate-300 hover:bg-slate-800"
+            }`}
+          >
+            Polygon Editor
+          </button>
+        </div>
+
+        <div className="h-7 w-px bg-slate-700" />
 
         <div className="flex items-center gap-1">
+          {editorMode === "refinement" && (
+          <>
           <button
             type="button"
             onClick={() => setTool("brush")}
@@ -2273,19 +2422,23 @@ export default function SegmentationEditor({
             <Hand size={18} />
           </button>
 
-          <button
-            type="button"
-            onClick={startNewPolygon}
-            disabled={loading || saving}
-            className={`rounded-lg p-2 ${
-              tool === "polygon"
-                ? "bg-green-700 text-white"
-                : "text-slate-300 hover:bg-slate-800"
-            } disabled:opacity-40`}
-            title="Polygon Editor"
-          >
-            <Pentagon size={18} />
-          </button>
+          </>
+          )}
+          {editorMode === "polygon" && (
+            <button
+              type="button"
+              onClick={startNewPolygon}
+              disabled={loading || saving}
+              className={`rounded-lg p-2 ${
+                tool === "polygon"
+                  ? "bg-purple-700 text-white"
+                  : "text-slate-300 hover:bg-slate-800"
+              } disabled:opacity-40`}
+              title="Start polygon"
+            >
+              <Pentagon size={18} />
+            </button>
+          )}
         </div>
 
         <div className="h-7 w-px bg-slate-700" />
@@ -2583,8 +2736,10 @@ export default function SegmentationEditor({
 
           <div className="border-t border-slate-700" />
 
-          {/* POLYGON PANEL */}
+          {/* POLYGON MODE */}
 
+          {editorMode === "polygon" && (
+          <>
           <section className="space-y-3">
             <h3 className="flex items-center gap-2 text-sm font-semibold">
               <Pentagon size={17} />
@@ -2836,7 +2991,11 @@ export default function SegmentationEditor({
               GeoJSON akan menentukan kelas pixel.
             </p>
           </section>
+          </>
+          )}
 
+          {editorMode === "refinement" && (
+          <>
           <div className="border-t border-slate-700" />
 
           {/* BRUSH SETTINGS */}
@@ -2968,6 +3127,21 @@ export default function SegmentationEditor({
                   Menghaluskan batas mask berdasarkan tetangga.
                 </p>
               </button>
+
+              <button
+                type="button"
+                onClick={() => applyRefinement("fill-holes")}
+                disabled={loading || saving}
+                className="w-full rounded-lg border border-slate-700 px-3 py-2.5 text-left text-sm hover:border-green-600 hover:bg-slate-800 disabled:opacity-40"
+              >
+                <span className="font-medium">
+                  Fill Enclosed Holes
+                </span>
+
+                <p className="mt-1 text-xs text-slate-400">
+                  Mengisi komponen background tertutup pada kelas aktif tanpa menimpa kelas tumor lain.
+                </p>
+              </button>
             </div>
 
             <div className="mt-4">
@@ -3060,6 +3234,8 @@ export default function SegmentationEditor({
               })}
             </div>
           </section>
+          </>
+          )}
 
           <div className="border-t border-slate-700" />
 

@@ -51,6 +51,7 @@ import type {
 const MODEL_LABELS: Record<ModelName, string> = {
   attention_unet: "Attention U-Net",
   yolo11_seg: "YOLO11-Seg",
+  combined: "Ensemble",
 };
 
 const TUMOR_CLASS_IDS = [1, 2, 3] as const;

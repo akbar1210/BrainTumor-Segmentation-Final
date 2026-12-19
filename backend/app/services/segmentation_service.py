@@ -51,6 +51,7 @@ VALID_MASK_LABELS = [0, 1, 2, 3]
 VALID_INFERENCE_MODELS = {
     "attention_unet",
     "yolo11_seg",
+    "combined",
 }
 
 
@@ -749,53 +750,89 @@ def update_segmentation(
     )
 
     # --------------------------------------------------------
-    # 5. Store new mask
+    # 5. Editing an AI prediction creates a separate annotation.
+    #    The original prediction remains immutable and selectable
+    #    as a prediction in Evaluation Configuration.
+    # --------------------------------------------------------
+
+    if locked_result.model_name != "manual":
+        new_mask_path = save_mask_file(mask)
+        committed = False
+
+        annotation_parameters = copy.deepcopy(updated_parameters)
+        annotation_parameters.update({
+            "annotation_source": "edited_prediction",
+            "source_result_id": str(locked_result.id),
+            "source_model_name": locked_result.model_name,
+            "source_result_version": locked_result.version,
+        })
+
+        try:
+            annotation = SegmentationResult(
+                image_id=locked_result.image_id,
+                created_by_id=user.id,
+                inference_job_id=None,
+                model_key=None,
+                model_name="manual",
+                result_type="edited",
+                mask_path=new_mask_path,
+                class_statistics=copy.deepcopy(
+                    payload.class_statistics
+                ),
+                parameters=annotation_parameters,
+                inference_time_ms=0,
+                confidence=1,
+                version=1,
+            )
+            db.add(annotation)
+            db.flush()
+
+            db.add(
+                _create_version_snapshot(
+                    result=annotation,
+                    user=user,
+                )
+            )
+            db.commit()
+            committed = True
+            db.refresh(annotation)
+            return annotation
+
+        except Exception:
+            db.rollback()
+            if not committed:
+                _delete_mask_file(new_mask_path)
+            raise
+
+    # --------------------------------------------------------
+    # 6. Editing an existing manual annotation updates that
+    #    annotation and records an immutable version snapshot.
     # --------------------------------------------------------
 
     new_mask_path = save_mask_file(mask)
     committed = False
 
     try:
-        # ----------------------------------------------------
-        # 6. Update segmentation result
-        # ----------------------------------------------------
-
         locked_result.mask_path = new_mask_path
         locked_result.result_type = "edited"
-
         locked_result.class_statistics = copy.deepcopy(
             payload.class_statistics
         )
-
         locked_result.parameters = updated_parameters
         locked_result.version += 1
-
-        # ----------------------------------------------------
-        # 7. Create immutable version snapshot
-        # ----------------------------------------------------
 
         snapshot = _create_version_snapshot(
             result=locked_result,
             user=user,
         )
-
         db.add(snapshot)
-
-        # ----------------------------------------------------
-        # 8. Commit transaction
-        # ----------------------------------------------------
-
         db.commit()
         committed = True
-
         db.refresh(locked_result)
-
         return locked_result
 
     except Exception:
         db.rollback()
-
         if not committed:
             _delete_mask_file(new_mask_path)
-
         raise

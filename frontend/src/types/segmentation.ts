@@ -1,4 +1,4 @@
-export type ModelName = "attention_unet" | "yolo11_seg";
+export type ModelName = "attention_unet" | "yolo11_seg" | "combined";
 
 export type TumorClassId = 0 | 1 | 2 | 3;
 
@@ -122,6 +122,8 @@ export interface InferenceResult {
   height?: number;
 
   mask?: SegmentationMaskPayload;
+  probability_map?: { format?: string; encoding?: string; bit_depth?: number; data?: string; width?: number; height?: number };
+  recommended_threshold?: number;
 
   mask_png_base64?: string;
   mask_base64?: string;
@@ -189,6 +191,7 @@ export interface SegmentationHistoryItem {
   model_name:
     | "attention_unet"
     | "yolo11_seg"
+    | "combined"
     | "manual"
     | "combined";
 

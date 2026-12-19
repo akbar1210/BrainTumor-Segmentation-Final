@@ -457,6 +457,7 @@ def create_inference_job(
         "attention_unet",
         "yolo11_seg",
         "both",
+        "ensemble",
     }:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

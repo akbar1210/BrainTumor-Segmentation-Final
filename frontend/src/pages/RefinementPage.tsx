@@ -573,14 +573,22 @@ export default function RefinementPage({
           parameters: nextParameters,
         };
 
-        await updateSegmentationResult(selectedHistoryId, payload);
+        const savedRecord = await updateSegmentationResult(
+          selectedHistoryId,
+          payload,
+        );
 
         setEditorOpen(false);
-        setMessage("Mask hasil refinement berhasil disimpan sebagai versi terbaru.");
+        setSelectedHistoryId(savedRecord.id);
+        setMessage(
+          selectedDetail!.model_name === "manual"
+            ? "Anotasi berhasil diperbarui sebagai versi edited."
+            : "Revisi prediksi berhasil disimpan sebagai anotasi edited terpisah. Prediksi AI asli tetap dipertahankan.",
+        );
 
         await loadHistory();
 
-        const refreshedDetail = await getSegmentationDetail(selectedHistoryId);
+        const refreshedDetail = await getSegmentationDetail(savedRecord.id);
         setSelectedDetail(refreshedDetail);
         setInitialMask(getStoredMask(refreshedDetail));
       } catch (err) {

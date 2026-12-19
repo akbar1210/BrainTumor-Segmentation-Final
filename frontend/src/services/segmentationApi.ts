@@ -240,7 +240,8 @@ export async function runModelComparison(
 export type RequestedInferenceModel =
   | "attention_unet"
   | "yolo11_seg"
-  | "both";
+  | "both"
+  | "ensemble";
 
 export interface InferenceJob {
   id: string;
@@ -263,7 +264,7 @@ export async function createInferenceJob(payload: {
   image_id: string;
   requested_model: RequestedInferenceModel;
   confidence?: number;
-  attention_threshold?: number;
+  attention_threshold?: number | null;
   dataset_version_image_id?: string | null;
 }): Promise<InferenceJob> {
   const response = await apiClient.post<{ success: boolean; job: InferenceJob }>(

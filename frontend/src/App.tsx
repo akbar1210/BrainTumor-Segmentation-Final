@@ -2257,7 +2257,7 @@ function UploadPage() {
           <div className="panel-heading">
             <div>
               <h2>Upload MRI image</h2>
-              <p>Select a PNG or JPEG image from your computer.</p>
+              <p>Select a PNG, JPEG, WEBP, BMP, or TIFF image from your computer.</p>
             </div>
 
             <span className="status-pill status-neutral">
@@ -2268,7 +2268,7 @@ function UploadPage() {
           <label className="dropzone">
             <input
               type="file"
-              accept="image/png,image/jpeg"
+              accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,.tif,.tiff"
               onChange={(event) =>
                 handleFile(event.target.files?.[0])
               }
@@ -2288,7 +2288,7 @@ function UploadPage() {
             </span>
 
             <small>
-              Supported formats: PNG and JPEG. Maximum 20 MB.
+              Supported formats: PNG, JPG/JPEG, WEBP, BMP, TIFF. Maximum 20 MB.
             </small>
           </label>
 

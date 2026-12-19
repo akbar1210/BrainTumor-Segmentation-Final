@@ -139,6 +139,25 @@ export default function ModelResultCard({
   const inferenceTime = getInferenceTime(result);
   const hasForeground = getHasForeground(result);
   const emptyMaskReason = getEmptyMaskReason(result);
+  const classConfidence = new Map<number, number>();
+  for (const instance of result.instances ?? []) {
+    const classId = Number(instance.class_id ?? -1);
+    const score = Number(instance.confidence ?? instance.score ?? NaN);
+    if (
+      classId >= 0 &&
+      classId <= 2 &&
+      Number.isFinite(score) &&
+      score >= 0 &&
+      score <= 1
+    ) {
+      classConfidence.set(
+        classId,
+        Math.max(classConfidence.get(classId) ?? 0, score),
+      );
+    }
+  }
+  const topClass = [...classConfidence.entries()]
+    .sort((a, b) => b[1] - a[1])[0];
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -196,6 +215,48 @@ export default function ModelResultCard({
             {detectedCount}
           </p>
         </div>
+      </div>
+
+      <div className="mt-4 rounded-lg border border-indigo-100 bg-indigo-50/60 p-3">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-indigo-900">
+          Tumor classification
+        </h4>
+        {modelName === "yolo11_seg" ? (
+          topClass ? (
+            <>
+              <p className="mt-2 text-sm font-semibold text-slate-900">
+                Predicted class: {YOLO_CLASSES[topClass[0]]}
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Highest instance confidence: {(topClass[1] * 100).toFixed(1)}%
+              </p>
+              <div className="mt-3 space-y-2">
+                {[0, 1, 2].map((classId) => {
+                  const score = classConfidence.get(classId);
+                  return (
+                    <div key={classId} className="flex items-center justify-between text-xs">
+                      <span className="text-slate-700">{YOLO_CLASSES[classId]}</span>
+                      <span className="font-semibold text-slate-800">
+                        {score === undefined ? "No instance" : `${(score * 100).toFixed(1)}%`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-slate-500">
+                Confidence diambil dari instance YOLO tertinggi per kelas; bukan probabilitas classifier terkalibrasi.
+              </p>
+            </>
+          ) : (
+            <p className="mt-2 text-xs text-slate-600">
+              Classification unavailable: YOLO tidak menghasilkan instance dengan confidence yang dapat ditampilkan. Mask kosong tidak ditafsirkan sebagai bukti tidak ada tumor.
+            </p>
+          )
+        ) : (
+          <p className="mt-2 text-xs text-slate-600">
+            Attention U-Net menghasilkan foreground probability biner, bukan prediksi kelas Glioma, Meningioma, atau Pituitary.
+          </p>
+        )}
       </div>
 
       <div className="mt-4">

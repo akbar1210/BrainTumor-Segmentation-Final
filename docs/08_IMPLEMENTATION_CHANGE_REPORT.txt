@@ -1,0 +1,66 @@
+IMPLEMENTATION CHANGE REPORT — BrainTumor-Segmentation-Final
+Source: BrainTumor-Segmentation-LATEST-SOURCE.zip
+
+TEMUAN DAN SOLUSI
+1. Model manager masih menyediakan mode auto/Hugging Face dan path model dari environment.
+   Solusi: checkpoint path dikunci ke dua file model-files/ dalam proyek; loader hanya menerima file lokal tersebut.
+2. Attention U-Net memerlukan verifikasi kontrak output.
+   Bukti checkpoint: input 512x512x3 float32; output Conv2D 4 channel + softmax. Aplikasi memakai channel 0 sebagai background dan foreground = 1-P(background), bukan memetakan empat output menjadi label aplikasi secara langsung.
+3. Probability map tidak dipertahankan.
+   Solusi: simpan probability PNG 16-bit pada resolusi model 512×512 dan rekomendasi Otsu di parameters hasil segmentasi. Threshold null memicu rekomendasi otomatis; angka eksplisit berarti manual.
+4. YOLO NumPy input memerlukan BGR.
+   Solusi: konversi RGB->BGR sebelum model.predict; dtype non-uint8 ditolak; confidence filtering pasca-inference dan instance-mask cleanup dipertahankan.
+5. Belum ada job Ensemble.
+   Solusi: job ensemble menyimpan hasil Attention dan YOLO, lalu membentuk combined mask dari irisan foreground Attention dan semantic instance mask YOLO. Tidak ada prediksi sintetis.
+6. UI belum menampilkan probability map/Ensemble.
+   Solusi: tambah kontrol Ensemble, probability map, dan viewer combined.
+
+FILE DIUBAH
+- backend/.env.example
+- backend/app/api/routes/ai_inference.py
+- backend/app/schemas/inference_job.py
+- backend/app/scripts/inference_job.py
+- backend/app/scripts/verify_ai_inference.py
+- backend/app/services/ai/attention_inference.py
+- backend/app/services/ai/inference_engine.py
+- backend/app/services/ai/model_config.py
+- backend/app/services/ai/evaluation_engine.py
+- backend/app/services/analytics_service.py
+- backend/app/services/segmentation_service.py
+- backend/app/api/routes/evaluation.py
+- backend/app/services/ai/model_manager.py
+- backend/app/services/ai/yolo_inference.py
+- backend/app/services/ai/evaluation_engine.py
+- backend/app/services/analytics_service.py
+- backend/app/services/segmentation_service.py
+- backend/app/api/routes/evaluation.py
+- backend/app/tests/test_ai_segmentation_adapters.py
+- backend/app/workers/inference_worker.py
+- docs/03_AI_MODELS_AND_INFERENCE.txt
+- docs/07_ENVIRONMENT_VARIABLES.txt
+- frontend/src/pages/SegmentationPage.tsx
+- frontend/src/services/segmentationApi.ts
+- frontend/src/types/segmentation.ts
+- README.md
+
+FILE DITAMBAHKAN
+- README-IMPLEMENTATION.md
+- docs/08_IMPLEMENTATION_CHANGE_REPORT.txt
+
+HASIL UJI
+- compileall backend/app: PASS
+- adapter + evaluation engine/metrics tests: 44 passed
+- alembic heads: 2f6a9c1d8b40 (single head)
+- frontend build: NOT RUN; npm ci timed out and node_modules unavailable
+- TypeScript parser pass: no TS1xxx syntax diagnostics; module/type resolution could not complete because React and project dependencies are absent
+- full backend tests: BLOCKED at collection by missing pwdlib
+- model runtime: NOT RUN; TensorFlow and Ultralytics unavailable
+- database/object storage/worker integration: NOT RUN
+
+CHECKPOINT
+Attention SHA256: 7de4a81c507a76ec578685c1540e07e205fccaa91b5aa0d3a3f5c60503e338ca
+YOLO SHA256: b0a094897028b900ce1f4febf2c39f1109a0e95d083fd6400ec41513447dd70a
+Tidak ada checkpoint yang diubah.
+
+CATATAN
+Notebook Kaggle tidak terdapat di arsip source; kesesuaian langsung belum dapat diverifikasi. Tidak ada klaim validasi klinis atau akurasi model. Threshold otomatis adalah rekomendasi awal.

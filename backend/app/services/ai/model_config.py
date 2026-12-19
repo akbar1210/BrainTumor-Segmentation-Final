@@ -53,14 +53,14 @@ YOLO11_REPO_ID = os.getenv(
 ).strip()
 YOLO11_FILENAME = os.getenv("YOLO11_FILENAME", "best.pt").strip()
 
-ATTENTION_UNET_PATH = resolve_model_path(
-    "ATTENTION_UNET_MODEL_PATH",
-    "model-files/attention_unet/model.keras",
-)
-YOLO11_MODEL_PATH = resolve_model_path(
-    "YOLO11_MODEL_PATH",
-    "model-files/yolo11_seg/best.pt",
-)
+# Checkpoint locations are intentionally fixed inside this project.
+# Environment variables cannot redirect model loading to Kaggle/HF/other paths.
+ATTENTION_UNET_PATH = (
+    PROJECT_ROOT / "model-files" / "attention_unet" / "model.keras"
+).resolve()
+YOLO11_MODEL_PATH = (
+    PROJECT_ROOT / "model-files" / "yolo11_seg" / "best.pt"
+).resolve()
 
 ATTENTION_UNET_INPUT_SIZE = int(
     os.getenv("ATTENTION_UNET_INPUT_SIZE", "512")
