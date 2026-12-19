@@ -543,20 +543,19 @@ export default function RefinementPage({
 
         const nextParameters: SegmentationParameters = {
           ...previousParameters,
-          label_schema: "with_background" as SegmentationLabelSchema,
-          source_label_schema: "with_background" as SegmentationLabelSchema,
-          num_classes: 4,
-          class_mapping: previousParameters.class_mapping ?? {
-            "0": "Background",
-            "1": "Glioma",
-            "2": "Meningioma",
-            "3": "Pituitary",
-          },
+          // Preserve the actual source mask schema. In particular,
+          // Attention U-Net is binary foreground and class ID 1 is NOT Glioma.
+          label_schema: statistics.label_schema as SegmentationLabelSchema,
+          source_label_schema:
+            statistics.source_label_schema as SegmentationLabelSchema,
+          num_classes: statistics.class_count,
+          class_mapping: statistics.class_mapping as SegmentationParameters["class_mapping"],
           refinement: {
             ...(asRecord(previousParameters.refinement)),
             source: "refinement_workspace",
             updated_at: new Date().toISOString(),
-            semantic_mask_format: "grayscale_class_id",
+            semantic_mask_format: statistics.refinement.format,
+            label_schema: statistics.label_schema,
           },
         };
 
@@ -655,7 +654,7 @@ export default function RefinementPage({
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
               {mode === "polygon"
                 ? "Pilih MRI dan hasil segmentasi tersimpan. Editor akan dibuka dalam mode polygon sehingga kamu dapat menggambar kontur langsung, menggeser vertex, menerapkan bentuk ke mask, dan mengekspor GeoJSON."
-                : "Pilih pasien, citra MRI, dan hasil segmentasi yang sudah tersimpan. Perbaiki mask menggunakan editor, lalu simpan perubahan sebagai versi terbaru dari hasil segmentasi tersebut."}
+                : "Pilih pasien, citra MRI, dan hasil segmentasi yang sudah tersimpan. Perbaiki mask menggunakan editor. Jika sumbernya prediksi AI, hasil simpan menjadi anotasi manual terpisah dan prediksi asli tetap dipertahankan."}
             </p>
           </div>
 
@@ -918,7 +917,7 @@ export default function RefinementPage({
                 </button>
 
                 <p className="text-xs leading-5 text-slate-500">
-                  Editor akan memuat mask dari hasil segmentasi yang dipilih. Simpan akan membuat versi baru dari record tersebut.
+                  Editor memuat mask dari hasil yang dipilih. Jika hasil sumber adalah prediksi AI, penyimpanan membuat record anotasi manual terpisah agar prediksi asli tidak berubah. Jika sumber sudah manual, penyimpanan membuat versi anotasi berikutnya.
                 </p>
                 {mode === "polygon" && (
                   <button type="button" onClick={handleOpenBlankPolygon} disabled={!previewUrl || loadingPreview || saving} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50">
@@ -1004,6 +1003,16 @@ export default function RefinementPage({
               onSave={handleSaveRefinement}
               onClose={handleCloseEditor}
               initialTool={mode === "polygon" ? "polygon" : "brush"}
+              maskSchema={
+                mode === "refinement" &&
+                (
+                  selectedDetail?.model_name === "attention_unet" ||
+                  selectedDetail?.parameters?.label_schema === "binary_foreground" ||
+                  selectedDetail?.parameters?.source_model_name === "attention_unet"
+                )
+                  ? "binary_foreground"
+                  : "semantic"
+              }
             />
 
             {saving && (

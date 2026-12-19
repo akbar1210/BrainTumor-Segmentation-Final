@@ -35,7 +35,7 @@ def _to_foreground_probability(output: np.ndarray) -> np.ndarray:
 
 
 def _predict_probability(model, batch: np.ndarray) -> np.ndarray:
-    """Use the same eager inference path as Kaggle, with predict fallback."""
+    """Run one sample; compatible with callable and predict-only models."""
     try:
         output = model(batch, training=False)
         if hasattr(output, "numpy"):
@@ -44,6 +44,45 @@ def _predict_probability(model, batch: np.ndarray) -> np.ndarray:
     except Exception:
         output = model.predict(batch, verbose=0)
         return _to_foreground_probability(np.asarray(output)[0])
+
+
+def _predict_probability_batch(
+    model,
+    batch: np.ndarray,
+) -> list[np.ndarray]:
+    """Predict TTA transforms in one batch, falling back safely per sample.
+
+    A batch-capable model needs one forward pass for all five TTA views.
+    Some older/custom model wrappers expose a fixed batch dimension or
+    reject batched eager calls, so the fallback preserves the old behavior.
+    """
+    expected_count = int(batch.shape[0])
+    output = None
+
+    try:
+        output = model(batch, training=False)
+        if hasattr(output, "numpy"):
+            output = output.numpy()
+    except Exception:
+        try:
+            output = model.predict(batch, verbose=0)
+        except Exception:
+            output = None
+
+    if output is not None:
+        values = np.asarray(output)
+        if values.ndim == 4 and values.shape[0] == expected_count:
+            return [
+                _to_foreground_probability(values[index])
+                for index in range(expected_count)
+            ]
+
+    # Compatibility fallback: do not assume every model wrapper accepts
+    # a batch dimension greater than one.
+    return [
+        _predict_probability(model, batch[index:index + 1])
+        for index in range(expected_count)
+    ]
 
 
 def _recommended_threshold(probability: np.ndarray) -> float:
@@ -170,69 +209,44 @@ def run_attention_unet(
     input_tensor = np.expand_dims(resized, axis=0)
 
     started = time.perf_counter()
-    probabilities = []
-    tta_diagnostics = []
-
-    # Kaggle v11.1 TTA_MODE='flip_rot':
-    # original + 3 flips + 90-degree rotation.
-    original_probability = _predict_probability(
-        model, np.expand_dims(resized, 0)
-    )
-    probabilities.append(original_probability)
-    tta_diagnostics.append(
+    # Kaggle v11.1 TTA_MODE='flip_rot': original + 3 flips + 90° rot.
+    # Stack the five views to reduce five sequential model calls to one batch
+    # call on batch-capable runtimes. _predict_probability_batch retains a
+    # per-sample fallback for wrappers with fixed batch-size constraints.
+    tta_batch = np.stack(
+        [
+            resized,
+            resized[:, ::-1],
+            resized[::-1],
+            resized[::-1, ::-1],
+            np.rot90(resized, k=1),
+        ],
+        axis=0,
+    ).astype(np.float32, copy=False)
+    raw_probabilities = _predict_probability_batch(model, tta_batch)
+    probabilities = [
+        raw_probabilities[0],
+        raw_probabilities[1][:, ::-1],
+        raw_probabilities[2][::-1, :],
+        raw_probabilities[3][::-1, ::-1],
+        np.rot90(raw_probabilities[4], k=-1).copy(),
+    ]
+    tta_diagnostics = [
         {
-            "transform": "original",
-            **_probability_statistics(original_probability),
+            "transform": name,
+            **_probability_statistics(probability),
         }
-    )
-
-    horizontal_probability = _predict_probability(
-        model, np.expand_dims(resized[:, ::-1], 0)
-    )[:, ::-1]
-    probabilities.append(horizontal_probability)
-    tta_diagnostics.append(
-        {
-            "transform": "horizontal_flip_inverse",
-            **_probability_statistics(horizontal_probability),
-        }
-    )
-
-    vertical_probability = _predict_probability(
-        model, np.expand_dims(resized[::-1], 0)
-    )[::-1]
-    probabilities.append(vertical_probability)
-    tta_diagnostics.append(
-        {
-            "transform": "vertical_flip_inverse",
-            **_probability_statistics(vertical_probability),
-        }
-    )
-
-    both_probability = _predict_probability(
-        model, np.expand_dims(resized[::-1, ::-1], 0)
-    )[::-1, ::-1]
-    probabilities.append(both_probability)
-    tta_diagnostics.append(
-        {
-            "transform": "both_flips_inverse",
-            **_probability_statistics(both_probability),
-        }
-    )
-
-    rotated = np.rot90(resized, k=1).copy()
-    rotated_probability = _predict_probability(
-        model, np.expand_dims(rotated, 0)
-    )
-    inverse_rotated_probability = np.rot90(
-        rotated_probability, k=-1
-    ).copy()
-    probabilities.append(inverse_rotated_probability)
-    tta_diagnostics.append(
-        {
-            "transform": "rot90_inverse",
-            **_probability_statistics(inverse_rotated_probability),
-        }
-    )
+        for name, probability in zip(
+            (
+                "original",
+                "horizontal_flip_inverse",
+                "vertical_flip_inverse",
+                "both_flips_inverse",
+                "rot90_inverse",
+            ),
+            probabilities,
+        )
+    ]
 
     averaged_model = np.mean(probabilities, axis=0).astype(np.float32)
     averaged_model = np.clip(averaged_model, 0.0, 1.0)

@@ -159,7 +159,9 @@ def test_yolo_receives_bgr_when_application_input_is_rgb(monkeypatch):
     assert captured["source"][0, 0].tolist() == [15, 80, 220]
 
 
-def test_rgb_to_bgr_does_not_change_grayscale_three_channel_image(monkeypatch):
+def test_rgb_to_bgr_does_not_change_grayscale_three_channel_image(
+    monkeypatch,
+):
     model = FakeYOLOModel(with_detection=False)
     captured = {}
 
@@ -258,3 +260,32 @@ def test_attention_auto_threshold_retains_raw_16bit_probability_map(
     assert result["threshold_mode"] == "automatic_recommendation"
     assert result["threshold"] == result["recommended_threshold"]
     assert 0.03 <= result["recommended_threshold"] <= 0.95
+
+
+def test_attention_tta_uses_one_batched_forward_pass(
+    monkeypatch,
+):
+    class BatchAttentionModel:
+        def __init__(self):
+            self.batch_sizes = []
+
+        def predict(self, tensor, verbose=0):
+            self.batch_sizes.append(int(tensor.shape[0]))
+            output = np.zeros(
+                (tensor.shape[0], 512, 512, 4), dtype=np.float32
+            )
+            output[..., 0] = 0.9
+            output[:, 180:330, 180:330, 0] = 0.05
+            output[:, 180:330, 180:330, 2] = 0.95
+            return output
+
+    model = BatchAttentionModel()
+    monkeypatch.setattr(
+        attention_inference.ai_model_manager, "attention_unet", model
+    )
+    image = np.zeros((40, 50, 3), dtype=np.uint8)
+
+    result = attention_inference.run_attention_unet(image)
+
+    assert result["diagnostics"]["tta_passes"] == 5
+    assert model.batch_sizes == [5]

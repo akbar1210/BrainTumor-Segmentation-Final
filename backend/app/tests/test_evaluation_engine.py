@@ -1,4 +1,3 @@
-
 import uuid
 from types import SimpleNamespace
 
@@ -341,6 +340,53 @@ def test_evaluate_attention_unet_success(
     assert result["metrics"]["success"] is True
     assert result["metrics"]["image"]["width"] == 4
     assert result["metrics"]["image"]["height"] == 4
+    assert (
+        result["metrics"]["evaluation_type"]
+        == "binary_foreground_segmentation"
+    )
+    assert (
+        result["metrics"]["class_metrics"][0]["class_name"]
+        == "Tumor foreground (binary)"
+    )
+    assert (
+        result["metrics"]["macro_average"]["dice"]
+        == pytest.approx(1.0)
+    )
+
+
+def test_attention_evaluation_collapses_all_tumor_subtypes_to_foreground(
+    monkeypatch,
+    evaluation_image,
+    ground_truth,
+    attention_prediction,
+):
+    ground_truth.image_id = evaluation_image.id
+    # Ground truth is Meningioma (2), while Attention emits foreground (1).
+    # This is a correct binary foreground match, not a Glioma class match.
+    gt_mask = np.array([[0, 2], [2, 0]], dtype=np.uint8)
+    pred_mask = np.array([[0, 1], [1, 0]], dtype=np.uint8)
+    monkeypatch.setattr(
+        evaluation_engine,
+        "load_stored_mask",
+        lambda result, image: (
+            gt_mask if result.id == ground_truth.id else pred_mask
+        ),
+    )
+
+    result = evaluation_engine.evaluate_segmentation_results(
+        evaluation_image, ground_truth, attention_prediction
+    )
+
+    metrics = result["metrics"]
+    assert metrics["evaluation_type"] == "binary_foreground_segmentation"
+    assert (
+        metrics["class_metrics"][0]["class_name"]
+        == "Tumor foreground (binary)"
+    )
+    assert metrics["class_metrics"][0]["dice"] == pytest.approx(1.0)
+    assert metrics["confusion_matrix"]["labels"] == [
+        "Background", "Tumor foreground (binary)"
+    ]
 
 
 @pytest.mark.parametrize(

@@ -310,15 +310,20 @@ function ModelMetricCard({
 function ClassMetricsTable({
   title,
   metrics,
+  binaryForeground = false,
 }: {
   title: string;
   metrics: ClassEvaluationMetric[];
+  binaryForeground?: boolean;
 }) {
-  const tumorMetrics = metrics.filter((item) =>
-    TUMOR_CLASS_IDS.includes(
-      item.class_id as 1 | 2 | 3,
-    ),
-  );
+  // Attention U-Net's saved mask is binary (background/foreground).
+  // Its class_id=1 must never be rendered as Glioma. YOLO remains
+  // semantic and uses the three tumor class IDs.
+  const tumorMetrics = binaryForeground
+    ? metrics.filter((item) => item.class_id === 1)
+    : metrics.filter((item) =>
+        TUMOR_CLASS_IDS.includes(item.class_id as 1 | 2 | 3),
+      );
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -350,10 +355,12 @@ function ClassMetricsTable({
                 className="border-b border-slate-100 last:border-0"
               >
                 <td className="px-3 py-3 font-semibold text-slate-800">
-                  {item.class_name ||
-                    TUMOR_CLASSES[
-                      item.class_id as 0 | 1 | 2 | 3
-                    ]}
+                  {binaryForeground
+                    ? "Tumor foreground (binary)"
+                    : item.class_name ||
+                      TUMOR_CLASSES[
+                        item.class_id as 0 | 1 | 2 | 3
+                      ]}
                 </td>
 
                 <td className="px-3 py-3 tabular-nums">
@@ -1779,9 +1786,13 @@ export default function ModelComparisonPage() {
 
             {activeAttentionEvaluation && (
               <ClassMetricsTable
-                title="Attention U-Net · Per-class metrics"
+                title="Attention U-Net · Foreground metrics"
                 metrics={
                   activeAttentionEvaluation.metrics.class_metrics
+                }
+                binaryForeground={
+                  activeAttentionEvaluation.metrics.evaluation_type ===
+                  "binary_foreground_segmentation"
                 }
               />
             )}

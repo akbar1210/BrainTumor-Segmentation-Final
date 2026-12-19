@@ -31,13 +31,8 @@ export interface SegmentationFeatureCollection {
     image_width: number;
     image_height: number;
     coordinate_system: "pixel";
-    label_schema: "with_background";
-    classes: {
-      0: "Background";
-      1: "Glioma";
-      2: "Meningioma";
-      3: "Pituitary";
-    };
+    label_schema: "with_background" | "binary_foreground";
+    classes: Record<string, string>;
   };
 }
 
@@ -359,7 +354,10 @@ function groupRingsIntoPolygons(rings: Ring[]): Point2D[][][] {
   return polygons;
 }
 
-function validateMask(input: SemanticMaskInput): void {
+function validateMask(
+  input: SemanticMaskInput,
+  labelSchema: "with_background" | "binary_foreground",
+): void {
   if (!Number.isInteger(input.width) || input.width <= 0) {
     throw new Error("Mask width must be a positive integer.");
   }
@@ -381,9 +379,13 @@ function validateMask(input: SemanticMaskInput): void {
   for (let i = 0; i < input.data.length; i += 1) {
     const value = input.data[i];
 
-    if (value < 0 || value > 3) {
+    const maximumClassId = labelSchema === "binary_foreground" ? 1 : 3;
+
+    if (value < 0 || value > maximumClassId) {
       throw new Error(
-        `Invalid semantic class ID ${value} at pixel ${i}. Expected 0–3.`,
+        labelSchema === "binary_foreground"
+          ? `Invalid binary class ID ${value} at pixel ${i}. Expected 0–1.`
+          : `Invalid semantic class ID ${value} at pixel ${i}. Expected 0–3.`,
       );
     }
   }
@@ -404,13 +406,20 @@ export function semanticMaskToGeoJSON(
   options?: {
     name?: string;
     includeEmptyClasses?: boolean;
+    labelSchema?: "with_background" | "binary_foreground";
   },
 ): SegmentationFeatureCollection {
-  validateMask(input);
+  const labelSchema = options?.labelSchema ?? "with_background";
+  validateMask(input, labelSchema);
 
   const features: PolygonFeature[] = [];
 
-  for (const classId of CLASS_IDS) {
+  const classIds: TumorClassId[] = labelSchema === "binary_foreground" ? [1] : CLASS_IDS;
+  const classNames: Record<number, string> = labelSchema === "binary_foreground"
+    ? { 1: "Tumor foreground (binary)" }
+    : CLASS_NAMES;
+
+  for (const classId of classIds) {
     const edges = buildBoundaryEdges(
       input.data,
       input.width,
@@ -438,7 +447,7 @@ export function semanticMaskToGeoJSON(
         type: "Feature",
         properties: {
           class_id: classId,
-          class_name: CLASS_NAMES[classId],
+          class_name: classNames[classId],
           image_width: input.width,
           image_height: input.height,
           coordinate_system: "pixel",
@@ -462,13 +471,15 @@ export function semanticMaskToGeoJSON(
       image_width: input.width,
       image_height: input.height,
       coordinate_system: "pixel",
-      label_schema: "with_background",
-      classes: {
-        0: "Background",
-        1: "Glioma",
-        2: "Meningioma",
-        3: "Pituitary",
-      },
+      label_schema: labelSchema,
+      classes: labelSchema === "binary_foreground"
+        ? { 0: "Background", 1: "Tumor foreground (binary)" }
+        : {
+            0: "Background",
+            1: "Glioma",
+            2: "Meningioma",
+            3: "Pituitary",
+          },
     },
   };
 }
@@ -539,18 +550,24 @@ export async function readGeoJSONFile(
     collection.metadata?.format !==
       "BrainTumor-Segmentation GeoJSON" ||
     collection.metadata?.coordinate_system !== "pixel" ||
-    collection.metadata?.label_schema !== "with_background"
+    !["with_background", "binary_foreground"].includes(
+      collection.metadata?.label_schema,
+    )
   ) {
     throw new Error(
       "Unsupported GeoJSON schema or coordinate system.",
     );
   }
 
+  const allowedClassIds: number[] = collection.metadata.label_schema === "binary_foreground"
+    ? [1]
+    : [1, 2, 3];
+
   for (const feature of collection.features) {
     if (
       feature.type !== "Feature" ||
       feature.geometry?.type !== "Polygon" ||
-      ![1, 2, 3].includes(feature.properties?.class_id)
+      !allowedClassIds.includes(feature.properties?.class_id)
     ) {
       throw new Error("GeoJSON contains an unsupported feature.");
     }

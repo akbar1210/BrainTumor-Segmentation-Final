@@ -12,7 +12,8 @@ export type StoredSegmentationType =
 
 export type SegmentationLabelSchema =
   | "with_background"
-  | "without_background";
+  | "without_background"
+  | "binary_foreground";
 
 /**
  * Pemetaan ID kelas semantic mask.

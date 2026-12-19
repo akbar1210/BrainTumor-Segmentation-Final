@@ -1,4 +1,3 @@
-
 from typing import Any
 
 import numpy as np
@@ -487,6 +486,80 @@ def evaluate_semantic_masks(
                 for class_id in APP_CLASSES
             ],
             "rows": confusion_matrix,
+            "row_definition": "ground_truth",
+            "column_definition": "prediction",
+        },
+    }
+
+
+def evaluate_binary_foreground_masks(
+    ground_truth: np.ndarray,
+    prediction: np.ndarray,
+    pixel_spacing_yx: tuple[float, float] = (1.0, 1.0),
+) -> dict[str, Any]:
+    """Evaluate binary tumor foreground without inventing tumor subtypes.
+
+    Attention U-Net's persisted output is a binary foreground mask. Ground
+    truth labels 1/2/3 are therefore collapsed to foreground for this model
+    only; class identity metrics remain reserved for semantic predictions.
+    """
+    gt = _validate_mask(ground_truth, "Ground truth") > 0
+    pred = _validate_mask(prediction, "Prediction") > 0
+
+    if gt.shape != pred.shape:
+        raise ValueError(
+            "Ukuran ground truth dan prediction harus sama. "
+            f"Ground truth: {gt.shape}, Prediction: {pred.shape}"
+        )
+
+    spacing = _validate_pixel_spacing(pixel_spacing_yx)
+    gt_binary = gt.astype(np.uint8)
+    pred_binary = pred.astype(np.uint8)
+    foreground_metrics = _calculate_class_metrics(
+        gt_binary, pred_binary, class_id=1, pixel_spacing_yx=spacing
+    )
+    foreground_metrics["class_name"] = "Tumor foreground (binary)"
+
+    total_pixels = int(gt_binary.size)
+    correct_pixels = int(np.count_nonzero(gt_binary == pred_binary))
+    tp = int(np.count_nonzero(gt & pred))
+    fp = int(np.count_nonzero(~gt & pred))
+    fn = int(np.count_nonzero(gt & ~pred))
+    tn = int(np.count_nonzero(~gt & ~pred))
+    confusion = [[tn, fp], [fn, tp]]
+
+    return {
+        "success": True,
+        "evaluation_type": "binary_foreground_segmentation",
+        "image": {
+            "width": int(gt_binary.shape[1]),
+            "height": int(gt_binary.shape[0]),
+            "total_pixels": total_pixels,
+        },
+        "class_mapping": {
+            "0": "Background",
+            "1": "Tumor foreground (binary)",
+        },
+        "surface_distance": {
+            "unit": "pixels",
+            "method": "symmetric_euclidean_boundary_distance",
+            "hd95_percentile": 95,
+            "pixel_spacing_yx": list(spacing),
+        },
+        "class_metrics": [foreground_metrics],
+        "macro_average": _average_metrics([foreground_metrics]),
+        "micro_average": {
+            "dice": _safe_divide(2 * tp, 2 * tp + fp + fn),
+            "iou": _safe_divide(tp, tp + fp + fn),
+            "precision": _safe_divide(tp, tp + fp),
+            "recall": _safe_divide(tp, tp + fn),
+        },
+        "pixel_accuracy": _safe_divide(correct_pixels, total_pixels),
+        "correct_pixels": correct_pixels,
+        "incorrect_pixels": total_pixels - correct_pixels,
+        "confusion_matrix": {
+            "labels": ["Background", "Tumor foreground (binary)"],
+            "rows": confusion,
             "row_definition": "ground_truth",
             "column_definition": "prediction",
         },

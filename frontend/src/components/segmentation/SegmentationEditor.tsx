@@ -84,12 +84,12 @@ interface SegmentationStatistics {
   image_height: number;
   class_count: number;
   class_id_range: [number, number];
-  label_schema: "with_background";
-  source_label_schema: "with_background";
+  label_schema: "with_background" | "binary_foreground";
+  source_label_schema: "with_background" | "binary_foreground";
   class_mapping: Record<string, string>;
 
   refinement: {
-    format: "semantic_mask";
+    format: "semantic_mask" | "binary_foreground";
     pixel_encoding: "grayscale_class_id";
     class_ids: number[];
   };
@@ -100,6 +100,8 @@ interface SegmentationEditorProps {
   initialMaskBase64?: string | null;
   title?: string;
   initialTool?: EditorTool;
+  /** Use binary foreground labels for Attention U-Net masks. */
+  maskSchema?: "semantic" | "binary_foreground";
 
   onSave: (
     maskBase64: string,
@@ -136,13 +138,6 @@ const CLASS_INFO: Record<
     color: "#22c55e",
     rgb: [34, 197, 94],
   },
-};
-
-const CLASS_MAPPING: Record<string, string> = {
-  "0": "Background",
-  "1": "Glioma",
-  "2": "Meningioma",
-  "3": "Pituitary",
 };
 
 const MIN_ZOOM = 0.25;
@@ -187,71 +182,60 @@ function calculateStatistics(
   mask: MaskBuffer,
   width: number,
   height: number,
+  maskSchema: "semantic" | "binary_foreground" = "semantic",
 ): SegmentationStatistics {
   const counts = [0, 0, 0, 0];
 
   for (let i = 0; i < mask.length; i += 1) {
     const classId = mask[i];
-
-    if (classId >= 0 && classId <= 3) {
-      counts[classId] += 1;
-    }
+    if (classId >= 0 && classId <= 3) counts[classId] += 1;
   }
 
   const totalPixels = mask.length;
+  const labels = maskSchema === "binary_foreground"
+    ? [
+        { class_id: 0, class_name: "Background" },
+        { class_id: 1, class_name: "Tumor foreground (binary)" },
+      ]
+    : [
+        { class_id: 0, class_name: "Background" },
+        { class_id: 1, class_name: "Glioma" },
+        { class_id: 2, class_name: "Meningioma" },
+        { class_id: 3, class_name: "Pituitary" },
+      ];
 
-  const classes: ClassStatistic[] = [
-    {
-      class_id: 0,
-      class_name: "Background",
-      pixel_count: counts[0],
-      percentage:
-        totalPixels > 0
-          ? (counts[0] / totalPixels) * 100
-          : 0,
-    },
-    {
-      class_id: 1,
-      class_name: "Glioma",
-      pixel_count: counts[1],
-      percentage:
-        totalPixels > 0
-          ? (counts[1] / totalPixels) * 100
-          : 0,
-    },
-    {
-      class_id: 2,
-      class_name: "Meningioma",
-      pixel_count: counts[2],
-      percentage:
-        totalPixels > 0
-          ? (counts[2] / totalPixels) * 100
-          : 0,
-    },
-    {
-      class_id: 3,
-      class_name: "Pituitary",
-      pixel_count: counts[3],
-      percentage:
-        totalPixels > 0
-          ? (counts[3] / totalPixels) * 100
-          : 0,
-    },
-  ];
+  const classes: ClassStatistic[] = labels.map(({ class_id, class_name }) => ({
+    class_id,
+    class_name,
+    pixel_count: counts[class_id],
+    percentage: totalPixels > 0
+      ? (counts[class_id] / totalPixels) * 100
+      : 0,
+  }));
+
+  const classMapping = Object.fromEntries(
+    labels.map(({ class_id, class_name }) => [String(class_id), class_name]),
+  );
 
   return {
     classes,
     image_width: width,
     image_height: height,
-    class_count: 4,
-    class_id_range: [0, 3],
-    label_schema: "with_background",
-    source_label_schema: "with_background",
-    class_mapping: CLASS_MAPPING,
+    class_count: labels.length,
+    class_id_range: [0, maskSchema === "binary_foreground" ? 1 : 3],
+    label_schema: maskSchema === "binary_foreground"
+      ? "binary_foreground"
+      : "with_background",
+    source_label_schema: maskSchema === "binary_foreground"
+      ? "binary_foreground"
+      : "with_background",
+    class_mapping: classMapping,
     refinement: {
-      format: "semantic_mask",
+      format: maskSchema === "binary_foreground"
+        ? "binary_foreground"
+        : "semantic_mask",
       pixel_encoding: "grayscale_class_id",
-      class_ids: [0, 1, 2, 3],
+      class_ids: labels.map(({ class_id }) => class_id),
     },
   };
 }
@@ -1024,6 +1008,7 @@ export default function SegmentationEditor({
   initialMaskBase64,
   title = "Segmentation Editor",
   initialTool = "brush",
+  maskSchema = "semantic",
   onSave,
   onClose,
 }: SegmentationEditorProps) {
@@ -1103,7 +1088,13 @@ export default function SegmentationEditor({
   const canUndo = historyPosition > 0;
   const canRedo = historyPosition < historyLength - 1;
 
-  const currentClassInfo = CLASS_INFO[selectedClass];
+  const currentClassInfo = maskSchema === "binary_foreground"
+    ? {
+        name: "Tumor foreground (binary)",
+        color: "#f59e0b",
+        rgb: [245, 158, 11] as [number, number, number],
+      }
+    : CLASS_INFO[selectedClass];
 
   const refresh = useCallback(() => {
     setRevision((value) => value + 1);
@@ -1240,7 +1231,7 @@ export default function SegmentationEditor({
         draggingVertexRef.current = null;
 
         setStatistics(
-          calculateStatistics(mask, width, height),
+          calculateStatistics(mask, width, height, maskSchema),
         );
 
         setRevision((value) => value + 1);
@@ -1264,7 +1255,7 @@ export default function SegmentationEditor({
     return () => {
       cancelled = true;
     };
-  }, [imageUrl, initialMaskBase64]);
+  }, [imageUrl, initialMaskBase64, maskSchema]);
 
   /* =========================================================
      DRAW IMAGE AND MASK
@@ -1359,6 +1350,7 @@ export default function SegmentationEditor({
         mask,
         imageWidth,
         imageHeight,
+        maskSchema,
       ),
     );
   }, [
@@ -1366,6 +1358,7 @@ export default function SegmentationEditor({
     imageHeight,
     opacity,
     revision,
+    maskSchema,
   ]);
 
   /* =========================================================
@@ -1747,7 +1740,7 @@ export default function SegmentationEditor({
     draggingVertexRef.current = null;
 
     setPolygonMessage(
-      `${CLASS_INFO[selectedClass].name} berhasil diterapkan ke mask.`,
+      `${currentClassInfo.name} berhasil diterapkan ke mask.`,
     );
   };
 
@@ -2015,6 +2008,9 @@ export default function SegmentationEditor({
         },
         {
           name: title || "BrainTumor-Segmentation",
+          labelSchema: maskSchema === "binary_foreground"
+            ? "binary_foreground"
+            : "with_background",
         },
       );
 
@@ -2091,13 +2087,15 @@ export default function SegmentationEditor({
       for (const feature of geojson.features) {
         const classId = feature.properties.class_id;
 
-        if (
-          classId !== 1 &&
-          classId !== 2 &&
-          classId !== 3
-        ) {
+        const allowedClassIds = maskSchema === "binary_foreground"
+          ? [1]
+          : [1, 2, 3];
+
+        if (!allowedClassIds.includes(classId)) {
           throw new Error(
-            `Class ID ${classId} tidak valid. Hanya kelas 1, 2, dan 3 yang didukung.`,
+            maskSchema === "binary_foreground"
+              ? `Class ID ${classId} tidak valid untuk mask biner. Hanya foreground ID 1 yang didukung.`
+              : `Class ID ${classId} tidak valid. Hanya kelas 1, 2, dan 3 yang didukung.`,
           );
         }
 
@@ -2281,6 +2279,7 @@ export default function SegmentationEditor({
         mask,
         imageWidth,
         imageHeight,
+        maskSchema,
       );
 
       await onSave(base64, resultStatistics);
@@ -2693,13 +2692,19 @@ export default function SegmentationEditor({
           <section>
             <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
               <Layers size={17} />
-              Tumor Class
+              {maskSchema === "binary_foreground"
+                ? "Prediction label"
+                : "Tumor Class"}
             </h3>
 
             <div className="space-y-2">
-              {([1, 2, 3] as TumorClass[]).map(
+              {(maskSchema === "binary_foreground"
+                ? ([1] as TumorClass[])
+                : ([1, 2, 3] as TumorClass[])).map(
                 (classId) => {
-                  const info = CLASS_INFO[classId];
+                  const info = maskSchema === "binary_foreground"
+                    ? currentClassInfo
+                    : CLASS_INFO[classId];
 
                   return (
                     <button

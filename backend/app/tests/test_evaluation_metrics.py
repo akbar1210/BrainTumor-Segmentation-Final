@@ -1,10 +1,10 @@
-
 import numpy as np
 import pytest
 
 from app.services.ai.evaluation_metrics import (
     APP_CLASSES,
     TUMOR_CLASS_IDS,
+    evaluate_binary_foreground_masks,
     evaluate_semantic_masks,
 )
 
@@ -480,3 +480,41 @@ def test_all_confusion_matrix_values_are_integers():
     for row in result["confusion_matrix"]["rows"]:
         for value in row:
             assert isinstance(value, int)
+
+
+def test_attention_unet_binary_foreground_does_not_invent_tumor_subtypes():
+    ground_truth = np.array(
+        [
+            [0, 1, 2],
+            [0, 0, 3],
+        ],
+        dtype=np.uint8,
+    )
+    prediction = np.array(
+        [
+            [0, 1, 1],
+            [0, 0, 0],
+        ],
+        dtype=np.uint8,
+    )
+
+    result = evaluate_binary_foreground_masks(
+        ground_truth,
+        prediction,
+    )
+
+    assert result["evaluation_type"] == "binary_foreground_segmentation"
+    assert result["class_mapping"] == {
+        "0": "Background",
+        "1": "Tumor foreground (binary)",
+    }
+    assert len(result["class_metrics"]) == 1
+    assert (
+        result["class_metrics"][0]["class_name"]
+        == "Tumor foreground (binary)"
+    )
+    assert result["class_metrics"][0]["dice"] == pytest.approx(0.8)
+    assert result["confusion_matrix"]["labels"] == [
+        "Background",
+        "Tumor foreground (binary)",
+    ]

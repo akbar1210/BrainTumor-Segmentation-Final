@@ -15,6 +15,7 @@ from app.services.segmentation_service import (
 )
 
 from app.services.ai.evaluation_metrics import (
+    evaluate_binary_foreground_masks,
     evaluate_semantic_masks,
 )
 
@@ -205,12 +206,19 @@ def _evaluate_loaded_masks(
     Menghitung metrik dari dua mask yang sudah dimuat.
     """
 
-    # Gunakan positional arguments agar sesuai dengan
-    # signature evaluate_semantic_masks pada evaluation_metrics.py.
-    metrics = evaluate_semantic_masks(
-        ground_truth_mask,
-        prediction_mask,
-    )
+    # Attention U-Net is persisted as binary foreground (0/1), not as
+    # Glioma/Meningioma/Pituitary. Compare it against any non-background
+    # ground-truth label so class ID 1 is never misreported as Glioma.
+    if prediction_result.model_name == "attention_unet":
+        metrics = evaluate_binary_foreground_masks(
+            ground_truth_mask,
+            prediction_mask,
+        )
+    else:
+        metrics = evaluate_semantic_masks(
+            ground_truth_mask,
+            prediction_mask,
+        )
 
     ground_truth_metadata = _build_result_metadata(
         result=ground_truth_result,
