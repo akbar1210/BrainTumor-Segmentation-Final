@@ -21,6 +21,7 @@ from app.services.access_control import (
     require_segmentation_access,
 )
 
+from app.services.audit_log_service import record_activity
 from app.services.ai.evaluation_engine import (
     compare_saved_predictions,
 )
@@ -295,6 +296,20 @@ def create_evaluation(
 
     try:
         db.add(record)
+        record_activity(
+            db,
+            actor_id=current_user.id,
+            action="evaluation.completed",
+            entity_type="evaluation_result",
+            entity_id=record.id,
+            description="Pengguna menyelesaikan evaluasi hasil segmentasi.",
+            details={
+                "image_id": str(image.id),
+                "ground_truth_result_id": str(ground_truth.id),
+                "prediction_count": len(predictions),
+                "ground_truth_version": evaluated_ground_truth_version,
+            },
+        )
         db.commit()
         db.refresh(record)
 

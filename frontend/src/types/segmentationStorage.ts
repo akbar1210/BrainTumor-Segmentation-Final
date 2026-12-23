@@ -48,6 +48,42 @@ export interface SegmentationParameters {
 
   opacity?: number;
 
+  /** Pairing identity persisted by the asynchronous inference worker. */
+  inference_job_id?: string;
+
+  /** Actual model key for this stored prediction. */
+  model_key?: "attention_unet" | "yolo11_seg" | "combined";
+
+  requested_model?: string;
+
+  /** Inference parameters, not the measured detection confidence. */
+  confidence_threshold?: number | null;
+  attention_threshold?: number | null;
+
+  /** Actual mask schema emitted by the model adapter. */
+  mask_label_schema?:
+    | "with_background"
+    | "without_background"
+    | "binary_foreground";
+
+  /** Per-instance YOLO metadata stored by the worker. */
+  instances?: Array<{
+    instance_id?: number;
+    class_id?: number;
+    application_class_id?: number;
+    class_name?: string;
+    confidence?: number;
+    pixel_count?: number;
+    area_percentage?: number;
+    bounding_box?: {
+      x1?: number;
+      y1?: number;
+      x2?: number;
+      y2?: number;
+    };
+    [key: string]: unknown;
+  }>;
+
   [key: string]: unknown;
 }
 

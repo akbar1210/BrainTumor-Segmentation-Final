@@ -53,6 +53,25 @@ import type {
    HELPERS
 ========================================================= */
 
+/**
+ * Hilangkan MRI duplikat berdasarkan primary key backend.
+ * API dapat mengembalikan record yang sama lebih dari sekali; UI harus
+ * menampilkan satu pilihan per MRI dan tidak boleh memilih record tanpa ID.
+ */
+function uniqueMRIImagesById(images: MRIImage[]): MRIImage[] {
+  const seen = new Set<string>();
+  const unique: MRIImage[] = [];
+
+  for (const image of images) {
+    const id = typeof image?.id === "string" ? image.id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(image);
+  }
+
+  return unique;
+}
+
 function extractMask(
   result: InferenceResult | null,
 ): string | null {
@@ -658,14 +677,18 @@ export default function SegmentationPage() {
       setEditorImageId(null);
 
       try {
-        const data = await getPatientMRI(selectedPatient);
+        const response = await getPatientMRI(selectedPatient);
 
         if (!active) return;
 
+        const data = uniqueMRIImagesById(
+          Array.isArray(response) ? response : [],
+        );
+
         setMriImages(data);
 
-        // Automatically select the first MRI so the workspace
-        // opens in a usable state instead of waiting on a hidden step.
+        // Keep the current selection only when it belongs to this patient.
+        // Otherwise select the first unique MRI record.
         setSelectedMRI((current) =>
           data.some((image) => image.id === current)
             ? current
@@ -674,7 +697,7 @@ export default function SegmentationPage() {
 
         setMessage(
           data.length > 0
-            ? `${data.length} gambar MRI ditemukan. Gambar pertama dipilih otomatis.`
+            ? `${data.length} gambar MRI unik ditemukan. Gambar pertama dipilih otomatis.`
             : "Pasien ini belum memiliki gambar MRI.",
         );
       } catch (err) {
@@ -2552,7 +2575,7 @@ Nilai default YOLO11-Seg adalah 0.25.
             <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">
-                  Tumor Analysis Workspace
+                  Interactive Segmentation Workspace
                 </p>
 
                 <h2 className="mt-1 text-xl font-bold text-slate-900">

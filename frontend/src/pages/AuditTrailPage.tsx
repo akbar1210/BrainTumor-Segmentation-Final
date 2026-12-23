@@ -208,7 +208,7 @@ export default function AuditTrailPage() {
       setLoadingAdmins(true);
       try {
         const users = await getAdminUsers();
-        if (active) setAdminUsers(users.filter((user) => user.role === "admin"));
+        if (active) setAdminUsers(users);
       } catch {
         if (active) setAdminUsers([]);
       } finally {
@@ -279,8 +279,8 @@ export default function AuditTrailPage() {
           </div>
 
           <p>
-            Riwayat aktivitas administratif dan
-            perubahan data pengguna serta penugasan pasien.
+            Riwayat aktivitas aktual dari pengelolaan pasien, MRI,
+            preprocessing, inferensi, anotasi, evaluasi, dan administrasi.
           </p>
         </div>
 
@@ -357,6 +357,8 @@ export default function AuditTrailPage() {
               <option value="user.updated">
                 User Updated
               </option>
+              <option value="profile.updated">Profile Updated</option>
+              <option value="profile.password_changed">Password Changed</option>
               <option value="assignment.created">
                 Assignment Created
               </option>
@@ -369,6 +371,19 @@ export default function AuditTrailPage() {
               <option value="model_registry.created">Model Registry Created</option>
               <option value="model_registry.defaults_registered">Default Models Registered</option>
               <option value="model_registry.status_changed">Model Registry Status Changed</option>
+              <option value="patient.created">Patient Created</option>
+              <option value="patient.updated">Patient Updated</option>
+              <option value="patient.deleted">Patient Deleted</option>
+              <option value="mri.uploaded">MRI Uploaded</option>
+              <option value="mri.preprocessed">MRI Preprocessed</option>
+              <option value="inference.queued">Inference Queued</option>
+              <option value="inference.completed">Inference Completed</option>
+              <option value="inference.failed">Inference Failed</option>
+              <option value="segmentation.prediction_created">Prediction Created</option>
+              <option value="segmentation.annotation_created">Annotation Created</option>
+              <option value="segmentation.annotation_updated">Annotation Updated</option>
+              <option value="segmentation.deleted">Segmentation Deleted</option>
+              <option value="evaluation.completed">Evaluation Completed</option>
             </select>
           </label>
 
@@ -387,11 +402,16 @@ export default function AuditTrailPage() {
                 Patient Assignment
               </option>
               <option value="model_registry">Model Registry</option>
+              <option value="patient">Patient</option>
+              <option value="mri_image">MRI Image</option>
+              <option value="inference_job">Inference Job</option>
+              <option value="segmentation_result">Segmentation Result</option>
+              <option value="evaluation_result">Evaluation Result</option>
             </select>
           </label>
 
           <label className="audit-actor-filter">
-            <span>Admin pelaku</span>
+            <span>Pengguna pelaku</span>
             <select
               value={actorId}
               onChange={(event) => {
@@ -400,7 +420,7 @@ export default function AuditTrailPage() {
               }}
               disabled={loadingAdmins}
             >
-              <option value="">Semua admin</option>
+              <option value="">Semua pengguna</option>
               {adminUsers.map((admin) => (
                 <option key={admin.id} value={admin.id}>
                   {admin.full_name} ({admin.email})
@@ -408,7 +428,7 @@ export default function AuditTrailPage() {
               ))}
             </select>
             {!loadingAdmins && adminUsers.length === 0 && (
-              <small className="audit-empty-value">Tidak ada akun admin terdaftar atau daftar admin tidak dapat dimuat.</small>
+              <small className="audit-empty-value">Tidak ada pengguna terdaftar atau daftar pengguna tidak dapat dimuat.</small>
             )}
           </label>
 

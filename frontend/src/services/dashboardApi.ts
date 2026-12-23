@@ -39,6 +39,20 @@ export interface AIModelStatus {
 export interface APIHealth {
   status: string;
   message: string;
+  database?: "healthy" | "unavailable";
+}
+
+
+
+export interface DashboardActivity {
+  id: string;
+  actor_id: string | null;
+  entity_id: string | null;
+  action: string;
+  entity_type: string;
+  description: string;
+  created_at: string;
+  details?: Record<string, unknown> | null;
 }
 
 /* =========================================================
@@ -65,6 +79,14 @@ export const dashboardApi = {
   getHealth: async (): Promise<APIHealth> => {
     const response = await apiClient.get<APIHealth>(
       "/health/health",
+    );
+
+    return response.data;
+  },
+
+  getRecentActivity: async (): Promise<DashboardActivity[]> => {
+    const response = await apiClient.get<DashboardActivity[]>(
+      "/dashboard/activity",
     );
 
     return response.data;

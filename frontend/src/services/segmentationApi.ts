@@ -164,7 +164,55 @@ export async function getPatientMRI(
     `/mri/patient/${encodeURIComponent(patientId)}`,
   );
 
-  return normalizeList<MRIImage>(response.data);
+  const payload: unknown = response.data;
+  let records: MRIImage[];
+
+  if (Array.isArray(payload)) {
+    records = payload as MRIImage[];
+  } else if (
+    payload &&
+    typeof payload === "object" &&
+    Array.isArray((payload as Record<string, unknown>).items)
+  ) {
+    records = (payload as { items: MRIImage[] }).items;
+  } else {
+    throw new Error(
+      "Format respons daftar MRI tidak sesuai kontrak API. Muat ulang halaman atau periksa backend.",
+    );
+  }
+
+  // Keep the first occurrence of each database ID. Also collapse duplicate
+  // uploads with identical content assigned to the same slice. The hash key
+  // deliberately includes slice_number so equal image content on different
+  // slices is not hidden. Records without a valid hash are deduplicated by ID.
+  const seenIds = new Set<string>();
+  const seenSliceHashes = new Set<string>();
+  const unique: MRIImage[] = [];
+
+  for (const image of records) {
+    const id = typeof image?.id === "string" ? image.id.trim() : "";
+    if (!id || seenIds.has(id)) continue;
+
+    const hash =
+      typeof image.sha256 === "string"
+        ? image.sha256.trim().toLowerCase()
+        : "";
+    const slice = Number.isInteger(image.slice_number)
+      ? String(image.slice_number)
+      : "unknown";
+    const contentKey = hash ? `${slice}:${hash}` : "";
+
+    if (contentKey && seenSliceHashes.has(contentKey)) {
+      seenIds.add(id);
+      continue;
+    }
+
+    seenIds.add(id);
+    if (contentKey) seenSliceHashes.add(contentKey);
+    unique.push(image);
+  }
+
+  return unique;
 }
 
 /**

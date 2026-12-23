@@ -27,13 +27,11 @@ import {
   FileText,
   FlaskConical,
   Gauge,
-  Grid2X2,
   History,
   Home,
   Layers3,
   LogOut,
   Menu,
-  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -45,7 +43,6 @@ import {
   Upload,
   Users,
   X,
-  Zap,
 } from "lucide-react";
 
 import type { LucideIcon } from "lucide-react";
@@ -62,6 +59,7 @@ import {
 
 import ProtectedRoute from "./routes/ProtectedRoute";
 
+const DashboardOverviewPage = lazy(() => import("./pages/DashboardOverview"));
 const BackendLoginPage = lazy(() => import("./pages/LoginPage"));
 const BackendRegisterPage = lazy(() => import("./pages/RegisterPage"));
 const ActualNotFoundPage = lazy(() => import("./pages/NotFoundPage"));
@@ -110,8 +108,6 @@ type NavItem = {
   icon: LucideIcon;
   section: string;
 };
-
-type BackendStatus = "checking" | "online" | "offline";
 
 /* ------------------------------------------------------------------ */
 /* NAVIGATION                                                         */
@@ -287,7 +283,7 @@ export default function App() {
 
           <Route
             path="/dashboard"
-            element={<DashboardPage />}
+            element={<DashboardOverviewPage />}
           />
 
           <Route
@@ -982,96 +978,6 @@ function SectionCard({
   );
 }
 
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  note,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: string;
-  note: string;
-}) {
-  return (
-    <div className="stat-card">
-      <div className="stat-top">
-        <div className="stat-icon">
-          <Icon size={19} />
-        </div>
-
-        <span className="stat-label">{label}</span>
-      </div>
-
-      <strong className="stat-value">{value}</strong>
-      <span className="stat-note">{note}</span>
-    </div>
-  );
-}
-
-function SystemRow({
-  icon: Icon,
-  name,
-  status,
-  good = false,
-  statusClass = "",
-}: {
-  icon: LucideIcon;
-  name: string;
-  status: string;
-  good?: boolean;
-  statusClass?: string;
-}) {
-  return (
-    <div className="system-row">
-      <div className="system-icon">
-        <Icon size={17} />
-      </div>
-
-      <span>{name}</span>
-
-      <span
-        className={`system-status ${
-          good ? "system-good" : ""
-        } ${statusClass}`}
-      >
-        <i />
-        {status}
-      </span>
-    </div>
-  );
-}
-
-function ModelCard({
-  name,
-  type,
-  file,
-  input,
-  description,
-}: {
-  name: string;
-  type: string;
-  file: string;
-  input: string;
-  description: string;
-}) {
-  return (
-    <div className="model-card">
-      <div className="model-card-top">
-        <div className="model-icon"><Brain size={22} /></div>
-        <span className="status-pill status-neutral">CONFIGURED</span>
-      </div>
-      <h3>{name}</h3>
-      <span className="model-type">{type}</span>
-      <p>{description}</p>
-      <div className="model-meta">
-        <span>Format <strong>{file}</strong></span>
-        <span>Input <strong>{input}</strong></span>
-      </div>
-    </div>
-  );
-}
-
 function FormField({
   label,
   placeholder,
@@ -1113,372 +1019,6 @@ function EmptyTable({
   );
 }
 
-
-/* ------------------------------------------------------------------ */
-/* DASHBOARD                                                          */
-/* ------------------------------------------------------------------ */
-
-function DashboardPage() {
-  const [backendStatus, setBackendStatus] =
-    useState<BackendStatus>("checking");
-
-  const [lastBackendCheck, setLastBackendCheck] =
-    useState<Date | null>(null);
-
-  const [isRefreshingBackend, setIsRefreshingBackend] =
-    useState(false);
-
-  const checkBackendRef = useRef<() => void>(() => {});
-
-  /* BACKEND HEALTH CHECK */
-
-  useEffect(() => {
-    let isMounted = true;
-
-    let activeController: AbortController | null = null;
-
-    let timeoutId: number | null = null;
-
-    const apiBaseUrl =
-      import.meta.env.VITE_API_BASE_URL ||
-      "http://127.0.0.1:8000/api";
-
-    const healthUrl =
-      `${apiBaseUrl.replace(/\/+$/, "")}/health/health`;
-
-    async function checkBackend(manual = false) {
-      activeController?.abort();
-
-      if (timeoutId !== null) {
-        window.clearTimeout(timeoutId);
-      }
-
-      const controller = new AbortController();
-
-      activeController = controller;
-
-      if (manual && isMounted) {
-        setIsRefreshingBackend(true);
-        setBackendStatus("checking");
-      }
-
-      timeoutId = window.setTimeout(() => {
-        controller.abort();
-      }, 5000);
-
-      try {
-        const response = await fetch(healthUrl, {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-          },
-          signal: controller.signal,
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          throw new Error(
-            `Backend health check failed: ${response.status}`,
-          );
-        }
-
-        if (isMounted) {
-          setBackendStatus("online");
-          setLastBackendCheck(new Date());
-        }
-      } catch {
-        if (isMounted) {
-          setBackendStatus("offline");
-          setLastBackendCheck(new Date());
-        }
-      } finally {
-        if (timeoutId !== null) {
-          window.clearTimeout(timeoutId);
-          timeoutId = null;
-        }
-
-        if (isMounted) {
-          setIsRefreshingBackend(false);
-        }
-
-        if (activeController === controller) {
-          activeController = null;
-        }
-      }
-    }
-
-    void checkBackend();
-
-    checkBackendRef.current = () => {
-      void checkBackend(true);
-    };
-
-    const intervalId = window.setInterval(() => {
-      void checkBackend();
-    }, 30000);
-
-    return () => {
-      isMounted = false;
-
-      window.clearInterval(intervalId);
-
-      if (timeoutId !== null) {
-        window.clearTimeout(timeoutId);
-      }
-
-      activeController?.abort();
-
-      checkBackendRef.current = () => {};
-    };
-  }, []);
-
-  /* BACKEND STATUS PRESENTATION */
-
-  const backendLabel =
-    backendStatus === "checking"
-      ? "Checking"
-      : backendStatus === "online"
-        ? "Online"
-        : "Offline";
-
-  const backendIsOnline = backendStatus === "online";
-
-  const backendNote =
-    backendStatus === "checking"
-      ? "Checking backend health endpoint"
-      : backendStatus === "online"
-        ? "FastAPI health endpoint responding"
-        : "Unable to reach FastAPI health endpoint";
-
-  const backendCheckTime = lastBackendCheck
-    ? lastBackendCheck.toLocaleTimeString()
-    : "Not checked yet";
-
-  const backendStatusClass =
-    backendStatus === "online"
-      ? "system-good"
-      : backendStatus === "offline"
-        ? "system-error"
-        : "system-checking";
-
-  return (
-    <>
-      <PageHeading
-        eyebrow="RESEARCH OVERVIEW"
-        title="BrainTumor AI Dashboard"
-        description="Monitor your MRI studies, segmentation workflows, and model activity."
-        action={
-          <NavLink
-            to="/upload"
-            className="primary-button"
-          >
-            <Plus size={17} />
-            New MRI Study
-          </NavLink>
-        }
-      />
-
-      <div className="notice-banner">
-        <div className="notice-icon">
-          <FlaskConical size={19} />
-        </div>
-
-        <div>
-          <strong>Research environment</strong>
-          <p>
-            Patient management is connected to the patient API.
-            MRI upload and research reporting workflows may
-            require their respective backend integrations.
-            AI model inference is available through the
-            Segmentation Workspace.
-          </p>
-        </div>
-
-        <span className="notice-tag">DEVELOPMENT</span>
-      </div>
-
-      <div className="stats-grid">
-        <StatCard
-          icon={Users}
-          label="Total patients"
-          value="—"
-          note="See Patient Management"
-        />
-
-        <StatCard
-          icon={FileImage}
-          label="MRI studies"
-          value="—"
-          note="MRI API integration pending"
-        />
-
-        <StatCard
-          icon={Scan}
-          label="Segmentation runs"
-          value="—"
-          note="Inference history integration pending"
-        />
-
-        <StatCard
-          icon={Activity}
-          label="AI models"
-          value="2"
-          note="Attention U-Net and YOLO11-Seg"
-        />
-      </div>
-
-      <div className="dashboard-grid">
-        <section className="panel activity-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Research activity</h2>
-              <p>Recent activity across your workspace</p>
-            </div>
-
-            <button
-              className="subtle-button"
-              aria-label="More activity options"
-              type="button"
-            >
-              <MoreHorizontal size={19} />
-            </button>
-          </div>
-
-          <div className="empty-state">
-            <div className="empty-icon">
-              <ClipboardList size={27} />
-            </div>
-
-            <h3>No activity yet</h3>
-
-            <p>
-              Your MRI uploads and segmentation runs
-              will appear here after history integration.
-            </p>
-
-            <NavLink
-              to="/segmentation"
-              className="text-link"
-            >
-              Open segmentation workspace
-              <ArrowRight size={15} />
-            </NavLink>
-          </div>
-        </section>
-
-        <section className="panel status-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>System status</h2>
-              <p>
-                Last backend check: {backendCheckTime}
-              </p>
-            </div>
-
-            <span className="status-pill status-neutral">
-              DEVELOPMENT
-            </span>
-          </div>
-
-          <SystemRow
-            icon={Activity}
-            name="Frontend application"
-            status="Running"
-            good
-          />
-
-          <SystemRow
-            icon={Zap}
-            name="FastAPI backend"
-            status={backendLabel}
-            good={backendIsOnline}
-            statusClass={backendStatusClass}
-          />
-
-          <SystemRow
-            icon={Grid2X2}
-            name="Neon PostgreSQL"
-            status="Configured"
-          />
-
-          <SystemRow
-            icon={Brain}
-            name="AI model services"
-            status="2 models"
-            good
-          />
-
-          <div className="backend-health-note backend-status-detail">
-            <span
-              className={`backend-health-indicator ${
-                backendIsOnline
-                  ? "backend-health-online"
-                  : backendStatus === "offline"
-                    ? "backend-health-offline"
-                    : "backend-health-checking"
-              }`}
-            />
-
-            <span aria-live="polite">
-              {backendNote}
-            </span>
-
-            <button
-              type="button"
-              className="backend-refresh-button"
-              onClick={() => checkBackendRef.current()}
-              disabled={isRefreshingBackend}
-              aria-label="Check backend status again"
-              title="Check backend status again"
-            >
-              <RefreshCw
-                size={14}
-                className={
-                  isRefreshingBackend ? "refresh-spinning" : ""
-                }
-              />
-            </button>
-          </div>
-        </section>
-      </div>
-
-      <section className="section-block">
-        <div className="section-title-row">
-          <div>
-            <h2>AI model registry</h2>
-            <p>Trained segmentation models</p>
-          </div>
-
-          <NavLink
-            to="/models"
-            className="text-link"
-          >
-            View registry
-            <ArrowRight size={15} />
-          </NavLink>
-        </div>
-
-        <div className="model-grid">
-          <ModelCard
-            name="Attention U-Net"
-            type="TensorFlow / Keras"
-            file=".keras"
-            input="512 × 512 × 3"
-            description="Attention-based encoder-decoder architecture for multi-class MRI segmentation."
-          />
-
-          <ModelCard
-            name="YOLO11-Seg"
-            type="PyTorch / Ultralytics"
-            file=".pt"
-            input="640 × 640"
-            description="Instance segmentation model for object-level tumor region analysis."
-          />
-        </div>
-      </section>
-    </>
-  );
-}
 
 /* ------------------------------------------------------------------ */
 /* PATIENT MANAGEMENT                                                 */

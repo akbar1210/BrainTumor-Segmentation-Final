@@ -206,8 +206,19 @@ def _raise_storage_error(
             "Periksa konfigurasi kredensial dan izin bucket."
         ) from error
 
+    # Include provider error code/status for backend logs. Never include
+    # request headers, signed URLs, access keys, or secret keys.
+    metadata = error.response.get("ResponseMetadata", {})
+    status_code = metadata.get("HTTPStatusCode")
+    request_id = metadata.get("RequestId")
+    details = [f"kode={code or 'Unknown'}"]
+    if status_code is not None:
+        details.append(f"http={status_code}")
+    if request_id:
+        details.append(f"request_id={request_id}")
+
     raise RuntimeError(
-        f"Gagal {operation} file MRI di Blomp."
+        f"Gagal {operation} file MRI di Blomp ({', '.join(details)})."
     ) from error
 
 
@@ -347,7 +358,8 @@ def store_mri_bytes(
 
         except BotoCoreError as error:
             raise RuntimeError(
-                "Koneksi ke Blomp gagal saat mengunggah MRI."
+                "Koneksi ke Blomp gagal saat mengunggah MRI "
+                f"({type(error).__name__})."
             ) from error
 
         return f"{BLOMP_URI_PREFIX}{key}"
@@ -403,7 +415,8 @@ def read_mri_bytes(file_path: str | Path) -> bytes:
 
         except BotoCoreError as error:
             raise RuntimeError(
-                "Koneksi ke Blomp gagal saat membaca MRI."
+                "Koneksi ke Blomp gagal saat membaca MRI "
+                f"({type(error).__name__})."
             ) from error
 
     path = _get_local_path_from_uri(value)
@@ -457,7 +470,8 @@ def mri_file_exists(file_path: str | Path) -> bool:
 
         except BotoCoreError as error:
             raise RuntimeError(
-                "Koneksi ke Blomp gagal saat memeriksa MRI."
+                "Koneksi ke Blomp gagal saat memeriksa MRI "
+                f"({type(error).__name__})."
             ) from error
 
     path = _get_local_path_from_uri(value)

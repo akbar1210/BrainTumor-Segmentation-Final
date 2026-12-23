@@ -5,11 +5,13 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
 from app.db.session import get_db
+from app.models.audit_log import AuditLog
 from app.models.mri_image import MRIImage
 from app.models.patient import Patient
 from app.models.patient_assignment import PatientAssignment
 from app.models.segmentation_result import SegmentationResult
 from app.models.user import User
+from app.schemas.audit_log import AuditLogResponse
 from app.services.access_control import validate_user_role
 
 
@@ -115,3 +117,37 @@ def dashboard_summary(
         "total_mri": total_mri,
         "total_segmentations": total_segmentations,
     }
+
+
+@router.get(
+    "/activity",
+    response_model=list[AuditLogResponse],
+)
+def dashboard_activity(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Return recent persisted activities.
+
+    Administrators can see the global audit stream. Other roles only see
+    events performed by their own account, preventing cross-user metadata
+    leakage in the shared dashboard.
+    """
+    statement = select(AuditLog)
+
+    if current_user.role != "admin":
+        statement = statement.where(
+            AuditLog.actor_id == current_user.id
+        )
+
+    activities = db.scalars(
+        statement
+        .order_by(
+            AuditLog.created_at.desc(),
+            AuditLog.id.desc(),
+        )
+        .limit(12)
+    ).all()
+
+    return list(activities)

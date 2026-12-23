@@ -37,6 +37,7 @@ import type {
   DashboardSummary,
   AIModelStatus,
   APIHealth,
+  DashboardActivity,
 } from "../services/dashboardApi";
 
 /* =========================================================
@@ -49,24 +50,28 @@ interface DashboardData {
   summary: DashboardSummary | null;
   models: AIModelStatus | null;
   health: APIHealth | null;
+  activity: DashboardActivity[];
 }
 
 interface DashboardRequestState {
   summary: LoadState;
   models: LoadState;
   health: LoadState;
+  activity: LoadState;
 }
 
 const initialData: DashboardData = {
   summary: null,
   models: null,
   health: null,
+  activity: [],
 };
 
 const initialRequestState: DashboardRequestState = {
   summary: "loading",
   models: "loading",
   health: "loading",
+  activity: "loading",
 };
 
 /* =========================================================
@@ -113,6 +118,25 @@ function formatDevice(device?: string): string {
   if (!device) return "Unknown";
 
   return device.toUpperCase();
+}
+
+function formatActivityLabel(value: string): string {
+  return value
+    .replace(/[._]/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function formatActivityTime(value: string): string {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Waktu tidak tersedia";
+  }
+
+  return new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }
 
 /* =========================================================
@@ -339,6 +363,7 @@ export default function DashboardOverview() {
     summary: "",
     models: "",
     health: "",
+    activity: "",
   });
 
   const [lastUpdated, setLastUpdated] =
@@ -357,22 +382,29 @@ export default function DashboardOverview() {
       summary: "loading",
       models: "loading",
       health: "loading",
+      activity: "loading",
     });
 
     setErrors({
       summary: "",
       models: "",
       health: "",
+      activity: "",
     });
 
     const results = await Promise.allSettled([
       dashboardApi.getSummary(),
       dashboardApi.getModelStatus(),
       dashboardApi.getHealth(),
+      dashboardApi.getRecentActivity(),
     ]);
 
-    const [summaryResult, modelsResult, healthResult] =
-      results;
+    const [
+      summaryResult,
+      modelsResult,
+      healthResult,
+      activityResult,
+    ] = results;
 
     if (summaryResult.status === "fulfilled") {
       setData((previous) => ({
@@ -440,6 +472,28 @@ export default function DashboardOverview() {
       }));
     }
 
+    if (activityResult.status === "fulfilled") {
+      setData((previous) => ({
+        ...previous,
+        activity: activityResult.value,
+      }));
+
+      setRequestState((previous) => ({
+        ...previous,
+        activity: "success",
+      }));
+    } else {
+      setRequestState((previous) => ({
+        ...previous,
+        activity: "error",
+      }));
+
+      setErrors((previous) => ({
+        ...previous,
+        activity: getErrorMessage(activityResult.reason),
+      }));
+    }
+
     if (results.some((result) => result.status === "fulfilled")) {
       setLastUpdated(new Date());
     }
@@ -462,7 +516,9 @@ export default function DashboardOverview() {
       ].filter(Boolean).length
     : 0;
 
-  const totalModelCount = 2;
+  const totalModelCount = data.models
+    ? Object.keys(data.models.models ?? {}).length
+    : 0;
 
   const backendHealthy =
     requestState.health === "success" &&
@@ -631,6 +687,88 @@ export default function DashboardOverview() {
         </div>
       </section>
 
+      {/* RECENT RESEARCH ACTIVITY */}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-bold text-slate-900">
+              Recent Research Activity
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Aktivitas nyata yang tercatat di database berdasarkan akun dan hak akses.
+            </p>
+          </div>
+
+          <NavLink
+            to={user?.role === "admin" ? "/admin/audit-logs" : "/profile"}
+            className="text-sm font-semibold text-emerald-700 hover:text-emerald-900"
+          >
+            {user?.role === "admin" ? "Buka audit trail" : "Buka profil"}
+            <ArrowRight className="ml-1 inline" size={14} />
+          </NavLink>
+        </div>
+
+        {requestState.activity === "loading" ? (
+          <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+            Memuat aktivitas dari server...
+          </div>
+        ) : requestState.activity === "error" ? (
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            Aktivitas tidak dapat dimuat: {errors.activity}
+          </div>
+        ) : data.activity.length === 0 ? (
+          <div className="mt-4 flex items-center gap-3 rounded-xl bg-slate-50 p-5">
+            <Activity className="shrink-0 text-slate-400" size={22} />
+            <div>
+              <p className="text-sm font-semibold text-slate-700">
+                Belum ada aktivitas tercatat
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Aktivitas akan muncul setelah tindakan berhasil disimpan oleh backend.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <ul className="mt-4 divide-y divide-slate-100">
+            {data.activity.map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between"
+              >
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="mt-0.5 rounded-lg bg-emerald-50 p-2 text-emerald-700">
+                    <Activity size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-800">
+                      {formatActivityLabel(item.action)}
+                    </p>
+                    <p className="mt-0.5 text-sm text-slate-600">
+                      {item.description}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {formatActivityLabel(item.entity_type)}
+                      {" · "}
+                      {item.actor_id
+                        ? `Akun ${item.actor_id.slice(0, 8)}`
+                        : "System"}
+                    </p>
+                  </div>
+                </div>
+
+                <time
+                  className="shrink-0 text-xs text-slate-500 sm:pt-1"
+                  dateTime={item.created_at}
+                >
+                  {formatActivityTime(item.created_at)}
+                </time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       {/* MAIN CONTENT */}
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
@@ -775,9 +913,25 @@ export default function DashboardOverview() {
             <SystemStatusRow
               icon={Database}
               title="Neon PostgreSQL"
-              description="Belum ada health check DB khusus"
-              state="unknown"
-              statusLabel="Not checked"
+              description="SELECT 1 melalui backend health endpoint"
+              state={
+                requestState.health === "loading"
+                  ? "unknown"
+                  : data.health?.database === "healthy"
+                    ? "success"
+                    : data.health?.database === "unavailable"
+                      ? "error"
+                      : "unknown"
+              }
+              statusLabel={
+                requestState.health === "loading"
+                  ? "Checking"
+                  : data.health?.database === "healthy"
+                    ? "Healthy"
+                    : data.health?.database === "unavailable"
+                      ? "Unavailable"
+                      : "Unknown"
+              }
             />
           </div>
 

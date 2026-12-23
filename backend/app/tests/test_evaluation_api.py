@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.routes import evaluation as evaluation_routes
+from app.models.audit_log import AuditLog
 from app.models.evaluation_result import EvaluationResult
 from app.schemas.evaluation import EvaluationRequest
 
@@ -175,7 +176,8 @@ def test_create_evaluation_success(
 
     assert db.committed is True
     assert db.rolled_back is False
-    assert len(db.added) == 1
+    assert sum(isinstance(item, EvaluationResult) for item in db.added) == 1
+    assert sum(isinstance(item, AuditLog) for item in db.added) == 1
 
 
 def test_create_evaluation_rejects_duplicate_prediction_ids(
@@ -442,7 +444,8 @@ def test_create_evaluation_rolls_back_on_database_error(
             current_user=api_user,
         )
 
-    assert len(db.added) == 1
+    assert sum(isinstance(item, EvaluationResult) for item in db.added) == 1
+    assert sum(isinstance(item, AuditLog) for item in db.added) == 1
     assert db.rolled_back is True
 
 

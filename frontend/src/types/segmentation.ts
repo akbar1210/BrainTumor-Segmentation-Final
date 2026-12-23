@@ -29,6 +29,7 @@ export interface MRIImage {
   height?: number;
   slice_number?: number;
   file_size?: number;
+  sha256?: string | null;
   created_at?: string;
   [key: string]: unknown;
 }

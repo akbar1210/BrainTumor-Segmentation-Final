@@ -1,4 +1,8 @@
 from uuid import UUID
+import io
+
+import numpy as np
+from PIL import Image, UnidentifiedImageError
 
 from fastapi import (
     APIRouter,
@@ -26,6 +30,7 @@ from app.services.access_control import (
     require_patient_access,
 )
 from app.services.mri_service import validate_and_store_mri
+from app.services.audit_log_service import record_activity
 from app.services.mri_storage_backend import (
     delete_stored_mri,
     is_blomp_path,
@@ -52,6 +57,67 @@ def cleanup_stored_mri(file_path: str) -> None:
         )
 
     delete_stored_mri(file_path)
+
+
+def prepare_mri_preview(
+    content: bytes,
+    mime_type: str,
+) -> tuple[bytes, str]:
+    """Prepare supported MRI raster formats for browser preview.
+
+    PNG, JPEG, WEBP and BMP are browser-displayable and are streamed
+    unchanged. TIFF is converted to PNG because browser TIFF support is
+    inconsistent. Sixteen/32-bit grayscale TIFF data is normalized for
+    display while the original stored MRI remains unchanged.
+    """
+
+    allowed_mime_types = {
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/bmp",
+        "image/tiff",
+    }
+
+    if mime_type not in allowed_mime_types:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported MRI media type.",
+        )
+
+    if mime_type != "image/tiff":
+        return content, mime_type
+
+    try:
+        with Image.open(io.BytesIO(content)) as source:
+            source.load()
+
+            if source.mode in {"I", "I;16", "I;16B", "I;16L"}:
+                pixels = np.asarray(source).astype(np.float32)
+                minimum = float(np.min(pixels))
+                maximum = float(np.max(pixels))
+
+                if maximum > minimum:
+                    pixels = (pixels - minimum) * (255.0 / (maximum - minimum))
+                else:
+                    pixels = np.zeros_like(pixels)
+
+                preview = Image.fromarray(
+                    np.clip(pixels, 0, 255).astype(np.uint8),
+                    mode="L",
+                )
+            else:
+                preview = source.convert("RGB")
+
+            output = io.BytesIO()
+            preview.save(output, format="PNG")
+            return output.getvalue(), "image/png"
+
+    except (UnidentifiedImageError, OSError, ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="MRI preview tidak dapat diproses dari storage.",
+        ) from None
 
 
 @router.post(
@@ -118,6 +184,21 @@ async def upload_mri(
         mri = MRIImage(**mri_data)
 
         db.add(mri)
+        record_activity(
+            db,
+            actor_id=current_user.id,
+            action="mri.uploaded",
+            entity_type="mri_image",
+            entity_id=mri.id,
+            description="Pengguna mengunggah file MRI.",
+            details={
+                "patient_id": str(patient_id),
+                "file_size": mri.file_size,
+                "mime_type": mri.mime_type,
+                "width": mri.width,
+                "height": mri.height,
+            },
+        )
         db.commit()
 
         committed = True
@@ -210,17 +291,6 @@ def preview_mri(
             detail="Lokasi MRI tidak menggunakan URI storage yang didukung.",
         )
 
-    allowed_mime_types = {
-        "image/png",
-        "image/jpeg",
-    }
-
-    if mri.mime_type not in allowed_mime_types:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Unsupported MRI media type.",
-        )
-
     try:
         content = read_mri_bytes(mri.file_path)
 
@@ -236,9 +306,14 @@ def preview_mri(
             detail="MRI storage sedang tidak dapat diakses.",
         ) from None
 
+    content, preview_mime_type = prepare_mri_preview(
+        content,
+        mri.mime_type,
+    )
+
     return Response(
         content=content,
-        media_type=mri.mime_type,
+        media_type=preview_mime_type,
         headers={
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",

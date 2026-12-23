@@ -82,6 +82,18 @@ export const authApi = {
 
     return response.data;
   },
+
+  // Revoke the current access token on the backend. The caller should
+  // clear local authentication state even if this request fails.
+  logout: async (token: string): Promise<{ message: string }> => {
+    const response = await apiClient.post<{ message: string }>(
+      "/auth/logout",
+      {},
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+
+    return response.data;
+  },
 };
 
 // ============================================================

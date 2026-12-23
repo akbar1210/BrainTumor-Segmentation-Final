@@ -29,6 +29,7 @@ from app.schemas.segmentation import (
     SegmentationUpdate,
 )
 
+from app.services.audit_log_service import record_activity
 from app.services.storage_service import (
     store_object_bytes,
     read_object_bytes,
@@ -609,6 +610,28 @@ def create_segmentation(
         )
 
         db.add(snapshot)
+        record_activity(
+            db,
+            actor_id=user.id,
+            action=(
+                "segmentation.prediction_created"
+                if result.result_type == "prediction"
+                else "segmentation.annotation_created"
+            ),
+            entity_type="segmentation_result",
+            entity_id=result.id,
+            description=(
+                "Prediksi segmentasi AI berhasil disimpan."
+                if result.result_type == "prediction"
+                else "Anotasi ground truth berhasil dibuat."
+            ),
+            details={
+                "image_id": str(mri.id),
+                "result_type": result.result_type,
+                "model_name": result.model_name,
+                "version": result.version,
+            },
+        )
 
         # ----------------------------------------------------
         # 7. Commit transaction
@@ -793,6 +816,21 @@ def update_segmentation(
                     user=user,
                 )
             )
+            record_activity(
+                db,
+                actor_id=user.id,
+                action="segmentation.annotation_created",
+                entity_type="segmentation_result",
+                entity_id=annotation.id,
+                description="Pengguna membuat anotasi dari hasil prediksi.",
+                details={
+                    "image_id": str(locked_result.image_id),
+                    "source_result_id": str(locked_result.id),
+                    "source_model_name": locked_result.model_name,
+                    "result_type": annotation.result_type,
+                    "version": annotation.version,
+                },
+            )
             db.commit()
             committed = True
             db.refresh(annotation)
@@ -826,6 +864,19 @@ def update_segmentation(
             user=user,
         )
         db.add(snapshot)
+        record_activity(
+            db,
+            actor_id=user.id,
+            action="segmentation.annotation_updated",
+            entity_type="segmentation_result",
+            entity_id=locked_result.id,
+            description="Pengguna memperbarui anotasi ground truth.",
+            details={
+                "image_id": str(locked_result.image_id),
+                "result_type": locked_result.result_type,
+                "version": locked_result.version,
+            },
+        )
         db.commit()
         committed = True
         db.refresh(locked_result)

@@ -317,9 +317,9 @@ async def validate_and_store_mri(
     ) as error:
         # Log only the sanitized storage-layer message;
         # never log credentials.
-        logger.warning(
-            "MRI storage upload failed: %s",
-            str(error),
+        logger.exception(
+            "MRI storage upload failed (%s).",
+            type(error).__name__,
         )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -327,7 +327,7 @@ async def validate_and_store_mri(
         ) from None
 
     except Exception as error:
-        logger.error(
+        logger.exception(
             "Unexpected MRI storage upload failure (%s).",
             type(error).__name__,
         )

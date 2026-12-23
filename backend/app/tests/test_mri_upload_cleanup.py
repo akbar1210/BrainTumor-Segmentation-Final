@@ -8,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app.api.routes.mri as mri_routes
+from app.models.audit_log import AuditLog
+from app.models.mri_image import MRIImage
 from app.api.dependencies import get_current_user
 from app.db.session import get_db
 
@@ -126,7 +128,13 @@ def test_blomp_file_is_deleted_when_database_commit_fails(
 
     assert response.status_code == 500
 
-    context.db.add.assert_called_once()
+    added_objects = [
+        call.args[0]
+        for call in context.db.add.call_args_list
+    ]
+    assert context.db.add.call_count == 2
+    assert sum(isinstance(item, MRIImage) for item in added_objects) == 1
+    assert sum(isinstance(item, AuditLog) for item in added_objects) == 1
     context.db.commit.assert_called_once()
     context.db.rollback.assert_called_once()
     context.db.refresh.assert_not_called()
@@ -163,7 +171,13 @@ def test_blomp_file_is_preserved_when_refresh_fails_after_commit(
 
     assert response.status_code == 500
 
-    context.db.add.assert_called_once()
+    added_objects = [
+        call.args[0]
+        for call in context.db.add.call_args_list
+    ]
+    assert context.db.add.call_count == 2
+    assert sum(isinstance(item, MRIImage) for item in added_objects) == 1
+    assert sum(isinstance(item, AuditLog) for item in added_objects) == 1
     context.db.commit.assert_called_once()
     context.db.refresh.assert_called_once()
     context.db.rollback.assert_called_once()

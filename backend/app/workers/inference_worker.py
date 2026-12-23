@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from app.db.session import SessionLocal
+from app.services.audit_log_service import record_activity
 
 from app.models.inference_job import InferenceJob
 from app.models.mri_image import MRIImage
@@ -364,6 +365,25 @@ def update_job(
         if completed:
             job.completed_at = func.now()
             job.lease_expires_at = None
+
+            if status_value in {"completed", "failed"}:
+                record_activity(
+                    db,
+                    actor_id=job.created_by_id,
+                    action=f"inference.{status_value}",
+                    entity_type="inference_job",
+                    entity_id=job.id,
+                    description=(
+                        "Pekerjaan inferensi AI selesai."
+                        if status_value == "completed"
+                        else "Pekerjaan inferensi AI gagal."
+                    ),
+                    details={
+                        "image_id": str(job.image_id),
+                        "requested_model": job.requested_model,
+                        "result_count": len(job.result_ids or []),
+                    },
+                )
         else:
             # Progress updates also renew the lease.
             job.lease_expires_at = lease_expiration_expression()

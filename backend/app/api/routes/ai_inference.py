@@ -21,6 +21,7 @@ from app.models.user import User
 from app.schemas.inference_job import InferenceJobCreate
 
 from app.services.access_control import require_mri_access
+from app.services.audit_log_service import record_activity
 from app.services.segmentation_service import attach_dataset_provenance
 
 from app.services.mri_storage_backend import (
@@ -484,6 +485,19 @@ def create_inference_job(
 
     try:
         db.add(job)
+        record_activity(
+            db,
+            actor_id=current_user.id,
+            action="inference.queued",
+            entity_type="inference_job",
+            entity_id=job.id,
+            description="Pengguna mengirim pekerjaan inferensi AI.",
+            details={
+                "image_id": str(mri.id),
+                "requested_model": job.requested_model,
+                "status": job.status,
+            },
+        )
         db.commit()
         db.refresh(job)
 

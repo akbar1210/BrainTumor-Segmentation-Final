@@ -19,16 +19,13 @@ import type {
   User,
 } from "../types/auth";
 
-
 const AuthContext = createContext<
   AuthContextValue | undefined
 >(undefined);
 
-
 interface AuthProviderProps {
   children: ReactNode;
 }
-
 
 export function AuthProvider({
   children,
@@ -36,14 +33,42 @@ export function AuthProvider({
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // ============================================================
+  // LOGOUT
+  // ============================================================
+
   const logout = useCallback(() => {
+    const token = localStorage.getItem("access_token");
+
+    // Clear local authentication immediately.
     localStorage.removeItem("access_token");
     setUser(null);
+
+    // Revoke token on backend.
+    if (token) {
+      void authApi.logout(token).catch((error: unknown) => {
+        console.warn(
+          "Server-side logout/revocation failed:",
+          error,
+        );
+      });
+    }
   }, []);
 
-  const updateUser = useCallback((updatedUser: User) => {
-    setUser(updatedUser);
-  }, []);
+  // ============================================================
+  // UPDATE USER
+  // ============================================================
+
+  const updateUser = useCallback(
+    (updatedUser: User) => {
+      setUser(updatedUser);
+    },
+    [],
+  );
+
+  // ============================================================
+  // LOGIN
+  // ============================================================
 
   const login = useCallback(
     async (payload: LoginPayload) => {
@@ -66,12 +91,20 @@ export function AuthProvider({
     [],
   );
 
+  // ============================================================
+  // REGISTER
+  // ============================================================
+
   const register = useCallback(
     async (payload: RegisterPayload) => {
       await authApi.register(payload);
     },
     [],
   );
+
+  // ============================================================
+  // RESTORE AUTHENTICATION SESSION
+  // ============================================================
 
   useEffect(() => {
     let mounted = true;
@@ -83,7 +116,6 @@ export function AuthProvider({
         if (mounted) {
           setIsLoading(false);
         }
-
         return;
       }
 
@@ -113,6 +145,10 @@ export function AuthProvider({
     };
   }, []);
 
+  // ============================================================
+  // CONTEXT VALUE
+  // ============================================================
+
   const value = useMemo(
     () => ({
       user,
@@ -140,6 +176,9 @@ export function AuthProvider({
   );
 }
 
+// ============================================================
+// USE AUTH HOOK
+// ============================================================
 
 export function useAuth() {
   const context = useContext(AuthContext);

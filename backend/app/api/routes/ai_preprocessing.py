@@ -32,6 +32,7 @@ from app.services.ai.preprocessing import (
     process_mri_preview,
 )
 from app.services.mri_service import validate_image_content
+from app.services.audit_log_service import record_activity
 from app.services.mri_storage_backend import (
     delete_stored_mri,
     store_mri_bytes,
@@ -286,6 +287,20 @@ def save_preprocessed_mri(
         )
 
         db.add(record)
+        record_activity(
+            db,
+            actor_id=current_user.id,
+            action="mri.preprocessed",
+            entity_type="mri_image",
+            entity_id=record.id,
+            description="Pengguna menyimpan hasil preprocessing MRI.",
+            details={
+                "source_image_id": str(source.id),
+                "profile": payload.profile,
+                "output_width": record.width,
+                "output_height": record.height,
+            },
+        )
         db.commit()
         committed = True
 

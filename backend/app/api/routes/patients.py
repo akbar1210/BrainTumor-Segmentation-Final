@@ -20,6 +20,7 @@ from app.schemas.patient import (
     PatientResponse,
     PatientUpdate,
 )
+from app.services.audit_log_service import record_activity
 from app.services.access_control import (
     require_patient_access,
     validate_user_role,
@@ -61,6 +62,15 @@ def create_patient(
     )
 
     db.add(patient)
+    record_activity(
+        db,
+        actor_id=current_user.id,
+        action="patient.created",
+        entity_type="patient",
+        entity_id=patient.id,
+        description="Pengguna membuat data pasien baru.",
+        details={"role": current_user.role},
+    )
     db.commit()
     db.refresh(patient)
 
@@ -177,6 +187,15 @@ def update_patient(
     for field, value in update_data.items():
         setattr(patient, field, value)
 
+    record_activity(
+        db,
+        actor_id=current_user.id,
+        action="patient.updated",
+        entity_type="patient",
+        entity_id=patient.id,
+        description="Pengguna memperbarui data pasien.",
+        details={"updated_fields": sorted(update_data.keys())},
+    )
     db.commit()
     db.refresh(patient)
 
@@ -204,6 +223,15 @@ def delete_patient(
         action="manage",
     )
 
+    record_activity(
+        db,
+        actor_id=current_user.id,
+        action="patient.deleted",
+        entity_type="patient",
+        entity_id=patient.id,
+        description="Pengguna menghapus data pasien.",
+        details=None,
+    )
     db.delete(patient)
     db.commit()
 
