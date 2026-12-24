@@ -18,6 +18,9 @@ COPY backend/requirements-ai-worker.txt ./requirements-ai-worker.txt
 RUN python -m pip install --upgrade pip && \
     pip install -r requirements-ai-worker.txt
 
+# The build context must be the repository root.
+# Keep the exact, approved checkpoints at the paths expected by model_config.py.
+COPY model-files/ ./model-files/
 COPY backend/ ./backend/
 
 WORKDIR /app/backend
