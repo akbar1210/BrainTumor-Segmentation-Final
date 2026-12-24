@@ -1,4 +1,3 @@
-
 # =====================================
 # FRONTEND
 # =====================================
@@ -41,14 +40,21 @@ venv/
 # AI MODEL WEIGHTS
 # =====================================
 
+# Ignore model artifacts by default. Only the two approved project
+# checkpoints below are tracked in this private repository.
 *.keras
 *.h5
 *.pt
 *.pth
 *.onnx
+model-files/*
+!model-files/attention_unet/
+!model-files/yolo11_seg/
+model-files/attention_unet/*
+model-files/yolo11_seg/*
+!model-files/attention_unet/model.keras
+!model-files/yolo11_seg/best.pt
 
-# Models are fetched from Hugging Face; never commit weight files.
-model-files/
 .cache/huggingface/
 backend/.cache/huggingface/
 
