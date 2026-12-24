@@ -1,7 +1,7 @@
 # BrainTumor-Segmentation
 
 Research platform for 2D brain MRI tumor segmentation using FastAPI, React/Vite,
-PostgreSQL, object storage, Attention U-Net, and YOLO11-Seg.
+PostgreSQL, private object storage, Attention U-Net, and YOLO11-Seg.
 
 > This is a research and annotation platform, not a clinical diagnostic device.
 > Model outputs require qualified human review and must not be used as the sole
@@ -12,10 +12,25 @@ PostgreSQL, object storage, Attention U-Net, and YOLO11-Seg.
 - `backend/`: FastAPI API, database models/migrations, access control, storage,
   inference queue, and worker.
 - `frontend/`: React + TypeScript + Vite user interface.
-- `model-files/attention_unet/model.keras`: Attention U-Net checkpoint.
-- `model-files/yolo11_seg/best.pt`: YOLO11-Seg checkpoint.
+- `model-files/attention_unet/model.keras`: approved Attention U-Net checkpoint.
+- `model-files/yolo11_seg/best.pt`: approved YOLO11-Seg checkpoint.
 - `storage/`: local development storage only; production MRI and masks should
   use private object storage.
+
+## Model checkpoint policy
+
+The application uses only the two approved project checkpoints stored at:
+
+- `model-files/attention_unet/model.keras`
+- `model-files/yolo11_seg/best.pt`
+
+These files are tracked in this **private GitHub repository**. Other model
+artifacts remain ignored by Git. Never commit patient MRI images, segmentation
+masks, datasets, credentials, or environment files.
+
+The worker Docker image copies `model-files/` into `/app/model-files/`.
+Build the worker with the repository root as its Docker build context. Do not
+replace these checkpoints with Kaggle or Hugging Face copies.
 
 ## Model label contract
 
@@ -57,7 +72,7 @@ through the bootstrap procedure or an administrator.
 2. Set `DATABASE_URL` to a PostgreSQL database and create a strong random
    `JWT_SECRET_KEY` (at least 64 random characters for production).
 3. For local storage set `MRI_STORAGE_BACKEND=local`.
-4. The API/worker load checkpoints only from the fixed `model-files/` paths; no Hugging Face or Kaggle checkpoint fallback is used.
+4. Ensure both approved checkpoints exist in the exact `model-files/` paths.
 5. Activate your Python virtual environment and install:
 
    ```powershell
@@ -103,7 +118,6 @@ python -m alembic current
 python -m alembic heads
 ```
 
-The new `e8c4f2a91d60` migration adds `examiner` to the allowed user roles.
 Back up PostgreSQL before applying migrations to an existing deployment.
 
 ## Tests and builds
@@ -124,11 +138,9 @@ npm run build
 npm run lint
 ```
 
-The source archive was syntax-compiled with Python during this update. Full
-pytest and Vite build validation still need to be run in the project's normal
-environment with the declared dependencies installed. Model loading requires
-TensorFlow/Keras and Ultralytics/PyTorch; those runtimes were not available in
-the audit environment.
+Run these checks in the normal project environment before deploying. Model
+loading additionally requires the declared TensorFlow/Keras and
+Ultralytics/PyTorch worker dependencies and both checkpoint files.
 
 ## Cloud deployment shape
 
@@ -138,24 +150,28 @@ Use separate services:
 2. Lightweight API container (`backend/Dockerfile`).
 3. Dedicated AI worker container (`backend/Dockerfile.worker`).
 4. PostgreSQL (for example, Neon).
-5. Private object storage (for example, an S3-compatible provider).
+5. Private S3-compatible object storage (for example, Blomp).
 
-Build both Dockerfiles from the repository root as the build context. The API
-service must set `ENVIRONMENT=production` and
+Build both Dockerfiles from the **repository root** as the build context:
+
+- API Dockerfile path: `backend/Dockerfile`
+- Worker Dockerfile path: `backend/Dockerfile.worker`
+
+The API service must set `ENVIRONMENT=production` and
 `INFERENCE_WORKER_ENABLED=false`. The worker service must use the same
-`DATABASE_URL`, storage credentials, and model source/repository settings.
+`DATABASE_URL), storage credentials, and production environment settings.
 The API and worker communicate through the PostgreSQL inference-job table;
 they do not require a shared local filesystem.
 
 The worker container installs TensorFlow/Keras and PyTorch/Ultralytics and is
-substantially heavier than the API container. Do not assume a free 512 MB web
+substantially heavier than the API container. Do not assume a small free web
 service can run either model. Verify the target worker's RAM, CPU/GPU, disk,
 execution limits, and billing requirements before deployment.
 
 ## Security and data handling
 
-- Never commit `.env` files, JWT secrets, storage keys, database URLs, or HF
-  tokens.
+- Never commit `.env` files, JWT secrets, storage keys, database URLs, or tokens.
+- Keep this repository private because it contains proprietary model weights.
 - Use private buckets and server-side object access; do not expose permanent
   public MRI URLs.
 - Use HTTPS in production and exact CORS origins.
