@@ -97,3 +97,5 @@ htmlcov/
 # Legacy frontend backups
 frontend/src/App.jsx.bak
 frontend/src/App.jsx.disabled
+
+backend/modal-worker-secrets.env

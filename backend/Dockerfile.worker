@@ -15,18 +15,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpng16-16 \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy both requirement files because the worker requirements
-# include requirements-api.txt.
-COPY backend/requirements-api.txt ./requirements-api.txt
-COPY backend/requirements-ai-worker.txt ./requirements-ai-worker.txt
+# Install worker dependencies.
+COPY backend/requirements-api.txt ./backend/requirements-api.txt
+COPY backend/requirements-ai-worker.txt ./backend/requirements-ai-worker.txt
 
 RUN python -m pip install --upgrade pip && \
-    pip install -r requirements-ai-worker.txt
+    pip install -r backend/requirements-ai-worker.txt
 
-# The build context must be the repository root.
-# Keep the exact, approved checkpoints at the paths expected by model_config.py.
-COPY model-files/ ./model-files/
+# Include the complete backend source.
 COPY backend/ ./backend/
+
+# Include both AI checkpoints at the project root.
+COPY model-files/ ./model-files/
 
 WORKDIR /app/backend
 

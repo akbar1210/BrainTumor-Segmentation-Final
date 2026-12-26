@@ -1,3 +1,10 @@
+
+import json
+import logging
+import os
+
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from uuid import UUID
 
 from fastapi import (
@@ -38,14 +45,110 @@ from app.services.ai_inference_service import (
 )
 
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/ai/inference",
     tags=["AI Inference"],
 )
 
 
+# ============================================================
+# MODAL WORKER DISPATCH
+# ============================================================
+
+def dispatch_modal_worker() -> bool:
+    """
+    Trigger Modal serverless worker through its HTTP endpoint.
+
+    The inference job must already be committed to the database
+    before this function is called.
+    """
+
+    modal_url = os.getenv(
+        "MODAL_WORKER_URL",
+        "",
+    ).strip()
+
+    worker_token = os.getenv(
+        "WORKER_TRIGGER_TOKEN",
+        "",
+    ).strip()
+
+    if not modal_url or not worker_token:
+        logger.error(
+            "Modal dispatch configuration is missing."
+        )
+        return False
+
+    if not modal_url.startswith("https://"):
+        logger.error(
+            "Modal worker URL must use HTTPS."
+        )
+        return False
+
+    request = Request(
+        url=modal_url,
+        data=json.dumps({}).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {worker_token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(
+            request,
+            timeout=20,
+        ) as response:
+
+            response_body = response.read().decode(
+                "utf-8"
+            )
+
+            result = json.loads(response_body)
+
+            dispatched = (
+                200 <= response.status < 300
+                and isinstance(result, dict)
+                and result.get("success") is True
+                and result.get("dispatched") is True
+            )
+
+            if dispatched:
+                logger.info(
+                    "Modal worker dispatch accepted."
+                )
+            else:
+                logger.error(
+                    "Modal endpoint did not confirm dispatch."
+                )
+
+            return dispatched
+
+    except HTTPError as error:
+        logger.error(
+            "Modal dispatch HTTP error: %s",
+            error.code,
+        )
+        return False
+
+    except (URLError, TimeoutError, OSError, ValueError) as error:
+        logger.error(
+            "Modal dispatch failed: %s",
+            type(error).__name__,
+        )
+        return False
+
+
+# ============================================================
+# SYNCHRONOUS INFERENCE PROTECTION
+# ============================================================
+
 def require_synchronous_inference_enabled() -> None:
     """Keep heavyweight model execution out of the production API process."""
+
     if settings.environment == "production":
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -202,8 +305,6 @@ def get_accessible_job(
             detail="Inference job tidak ditemukan.",
         )
 
-    # Admin boleh melihat job yang dapat diaksesnya.
-    # Pengguna lain hanya dapat melihat job miliknya.
     if (
         current_user.role != "admin"
         and job.created_by_id != current_user.id
@@ -213,7 +314,6 @@ def get_accessible_job(
             detail="Inference job tidak ditemukan.",
         )
 
-    # Validasi akses ke MRI terkait.
     require_mri_access(
         db=db,
         user=current_user,
@@ -249,6 +349,7 @@ def inference_health(
         from app.services.ai.worker_status import read_worker_status
 
         worker = read_worker_status()
+
         return {
             "success": True,
             "service": "AI Inference Engine",
@@ -267,9 +368,6 @@ def inference_health(
             ),
             "worker": worker,
             "worker_ready": worker.get("online", False),
-            # Model readiness is independent from the background queue worker.
-            # Synchronous inference endpoints can run when models are loaded,
-            # while asynchronous job creation separately requires worker_ready.
             "ready": (
                 attention_loaded and yolo_loaded
             ),
@@ -426,9 +524,6 @@ def create_inference_job(
     # --------------------------------------------------------
     # 2. Validate optional dataset provenance
     # --------------------------------------------------------
-    # Job queue is database-backed. Do not gate job creation on a local
-    # filesystem heartbeat: in cloud deployments the API and worker run
-    # in different containers and cannot inspect each other's PID/files.
 
     if payload.dataset_version_image_id is not None:
         try:
@@ -439,11 +534,13 @@ def create_inference_job(
                 dataset_version_image_id=payload.dataset_version_image_id,
                 parameters=None,
             )
+
         except PermissionError as error:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=str(error),
             ) from error
+
         except ValueError as error:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -485,6 +582,7 @@ def create_inference_job(
 
     try:
         db.add(job)
+
         record_activity(
             db,
             actor_id=current_user.id,
@@ -498,6 +596,7 @@ def create_inference_job(
                 "status": job.status,
             },
         )
+
         db.commit()
         db.refresh(job)
 
@@ -505,9 +604,35 @@ def create_inference_job(
         db.rollback()
         raise
 
+    # --------------------------------------------------------
+    # 5. Dispatch to Modal after database commit
+    # --------------------------------------------------------
+
+    dispatched = dispatch_modal_worker()
+
+    if dispatched:
+        message = (
+            "Inference job berhasil dibuat dan dikirim ke AI worker."
+        )
+        dispatch_status = "dispatched"
+
+    else:
+        message = (
+            "Inference job berhasil dibuat, tetapi pengiriman "
+            "ke AI worker belum berhasil. Job tetap tersimpan "
+            "dengan status queued."
+        )
+        dispatch_status = "pending"
+
+        logger.warning(
+            "Inference job %s remains queued; Modal dispatch failed.",
+            job.id,
+        )
+
     return {
         "success": True,
-        "message": "Inference job berhasil dibuat.",
+        "message": message,
+        "dispatch_status": dispatch_status,
         "job": build_job_response(job),
     }
 
@@ -516,9 +641,7 @@ def create_inference_job(
 # GET JOB STATUS
 # ============================================================
 
-@router.get(
-    "/jobs/{job_id}",
-)
+@router.get("/jobs/{job_id}")
 def get_inference_job(
     job_id: UUID,
 
@@ -589,11 +712,8 @@ def list_inference_jobs(
 def get_inference_worker_status(
     current_user: User = Depends(get_current_user),
 ):
-    """Return this container's local worker heartbeat (diagnostic only).
+    """Return this container's local worker heartbeat (diagnostic only)."""
 
-    A dedicated cloud worker runs in another container, so its local PID
-    heartbeat is not visible from the API container.
-    """
     from app.services.ai.worker_status import read_worker_status
 
     return {
