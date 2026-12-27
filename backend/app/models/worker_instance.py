@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     Index,
     Integer,
@@ -21,8 +22,18 @@ class WorkerInstance(Base):
     __tablename__ = "worker_instances"
 
     __table_args__ = (
+        CheckConstraint(
+            "provider IN ('modal', 'kaggle')",
+            name="ck_worker_instances_provider",
+        ),
         Index(
             "ix_worker_instances_status_heartbeat",
+            "status",
+            "last_heartbeat_at",
+        ),
+        Index(
+            "ix_worker_instances_provider_status_heartbeat",
+            "provider",
             "status",
             "last_heartbeat_at",
         ),
@@ -32,6 +43,13 @@ class WorkerInstance(Base):
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+
+    provider: Mapped[str] = mapped_column(
+        String(20),
+        default="modal",
+        server_default="modal",
+        nullable=False,
     )
 
     worker_name: Mapped[str] = mapped_column(

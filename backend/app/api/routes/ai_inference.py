@@ -1,4 +1,3 @@
-
 import json
 import logging
 import os
@@ -269,6 +268,7 @@ def build_job_response(
             else None
         ),
         "requested_model": job.requested_model,
+        "provider": job.provider,
         "confidence": job.confidence,
         "attention_threshold": job.attention_threshold,
         "dataset_version_image_id": (
@@ -570,6 +570,7 @@ def create_inference_job(
         image_id=mri.id,
         created_by_id=current_user.id,
         requested_model=payload.requested_model,
+        provider=payload.provider,
         confidence=payload.confidence,
         attention_threshold=payload.attention_threshold,
         dataset_version_image_id=payload.dataset_version_image_id,
@@ -605,28 +606,40 @@ def create_inference_job(
         raise
 
     # --------------------------------------------------------
-    # 5. Dispatch to Modal after database commit
-    # --------------------------------------------------------
+    # 5. Dispatch according to the selected provider.
+    # Modal is push-dispatched; Kaggle is a pull worker polling Neon.
 
-    dispatched = dispatch_modal_worker()
+    if job.provider == "modal":
+        dispatched = dispatch_modal_worker()
 
-    if dispatched:
+        if dispatched:
+            message = (
+                "Inference job dibuat dan dispatch Modal diterima. "
+                "Ini belum berarti inferensi sudah selesai."
+            )
+            dispatch_status = "dispatched"
+        else:
+            message = (
+                "Inference job tersimpan, tetapi dispatch Modal gagal. "
+                "Job tetap queued dan perlu dicoba kembali."
+            )
+            dispatch_status = "pending"
+            logger.warning(
+                "Inference job %s remains queued; Modal dispatch failed.",
+                job.id,
+            )
+
+    elif job.provider == "kaggle":
         message = (
-            "Inference job berhasil dibuat dan dikirim ke AI worker."
+            "Inference job tersimpan dan menunggu Kaggle Notebook worker. "
+            "Pastikan Notebook aktif agar job dapat diproses."
         )
-        dispatch_status = "dispatched"
+        dispatch_status = "waiting_for_kaggle"
 
     else:
-        message = (
-            "Inference job berhasil dibuat, tetapi pengiriman "
-            "ke AI worker belum berhasil. Job tetap tersimpan "
-            "dengan status queued."
-        )
-        dispatch_status = "pending"
-
-        logger.warning(
-            "Inference job %s remains queued; Modal dispatch failed.",
-            job.id,
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Inference provider tidak valid.",
         )
 
     return {
@@ -712,12 +725,12 @@ def list_inference_jobs(
 def get_inference_worker_status(
     current_user: User = Depends(get_current_user),
 ):
-    """Return this container's local worker heartbeat (diagnostic only)."""
+    """Return worker heartbeats stored globally in the database."""
 
     from app.services.ai.worker_status import read_worker_status
 
     return {
         "success": True,
         "worker": read_worker_status(),
-        "scope": "local_container_only",
+        "scope": "database_global",
     }

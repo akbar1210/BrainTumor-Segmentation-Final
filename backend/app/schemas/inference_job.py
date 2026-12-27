@@ -5,6 +5,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
+InferenceProvider = Literal["modal", "kaggle"]
+
+
 RequestedModel = Literal[
     "attention_unet",
     "yolo11_seg",
@@ -17,6 +20,8 @@ class InferenceJobCreate(BaseModel):
     image_id: UUID
 
     requested_model: RequestedModel
+
+    provider: InferenceProvider = "modal"
 
     confidence: float = Field(
         default=0.25,
@@ -43,6 +48,7 @@ class InferenceJobResponse(BaseModel):
     created_by_id: UUID | None
 
     requested_model: str
+    provider: InferenceProvider = "modal"
     confidence: float | None
     attention_threshold: float | None = None
     dataset_version_image_id: UUID | None = None

@@ -25,7 +25,7 @@ class SegmentationResult(Base):
         UniqueConstraint(
             "inference_job_id",
             "model_key",
-            name="uq_segmentation_results_job_model",
+            name="uq_segmentation_results_inference_job_model",
         ),
     )
 

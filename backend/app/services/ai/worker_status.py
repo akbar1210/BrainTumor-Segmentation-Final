@@ -1,4 +1,3 @@
-
 import os
 import socket
 from datetime import datetime, timezone
@@ -11,6 +10,7 @@ from app.models.worker_instance import WorkerInstance
 
 
 DEFAULT_STALE_AFTER_SECONDS = 20
+SUPPORTED_PROVIDERS = {"modal", "kaggle"}
 
 
 def _utc_now() -> datetime:
@@ -30,16 +30,29 @@ def _parse_uuid(value: str | UUID | None) -> UUID | None:
         return None
 
 
+def _validate_provider(provider: str) -> str:
+    normalized = str(provider).strip().lower()
+
+    if normalized not in SUPPORTED_PROVIDERS:
+        raise ValueError(
+            f"Unsupported worker provider: {provider!r}"
+        )
+
+    return normalized
+
+
 def write_worker_status(
     *,
     state: str,
+    provider: str = "modal",
     job_id: str | UUID | None = None,
     error: str | None = None,
     models: dict | None = None,
     worker_id: UUID | None = None,
     worker_name: str = "inference-worker",
 ) -> None:
-    """Persist worker heartbeat in the shared database."""
+    """Persist provider-specific worker heartbeat."""
+
     if state not in {
         "starting",
         "idle",
@@ -49,19 +62,23 @@ def write_worker_status(
     }:
         raise ValueError(f"Invalid worker state: {state}")
 
+    provider = _validate_provider(provider)
+
+    if worker_id is None:
+        raise ValueError(
+            "worker_id is required for database heartbeat"
+        )
+
     db = SessionLocal()
 
     try:
         now = _utc_now()
-
-        if worker_id is None:
-            raise ValueError("worker_id is required for database heartbeat")
-
         worker = db.get(WorkerInstance, worker_id)
 
         if worker is None:
             worker = WorkerInstance(
                 id=worker_id,
+                provider=provider,
                 worker_name=worker_name,
                 hostname=socket.gethostname(),
                 process_id=os.getpid(),
@@ -74,7 +91,9 @@ def write_worker_status(
                 stopped_at=now if state == "stopped" else None,
             )
             db.add(worker)
+
         else:
+            worker.provider = provider
             worker.status = state
             worker.active_job_id = _parse_uuid(job_id)
             worker.last_heartbeat_at = now
@@ -91,6 +110,7 @@ def write_worker_status(
     except Exception:
         db.rollback()
         raise
+
     finally:
         db.close()
 
@@ -98,7 +118,8 @@ def write_worker_status(
 def read_worker_status(
     stale_after_seconds: int = DEFAULT_STALE_AFTER_SECONDS,
 ) -> dict:
-    """Read globally visible worker status from the shared database."""
+    """Read globally visible worker status grouped by provider."""
+
     db = SessionLocal()
 
     try:
@@ -115,11 +136,15 @@ def read_worker_status(
             heartbeat = worker.last_heartbeat_at
 
             if heartbeat.tzinfo is None:
-                heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+                heartbeat = heartbeat.replace(
+                    tzinfo=timezone.utc
+                )
 
             age = max(
                 0,
-                (now - heartbeat.astimezone(timezone.utc)).total_seconds(),
+                (
+                    now - heartbeat.astimezone(timezone.utc)
+                ).total_seconds(),
             )
 
             online = (
@@ -129,11 +154,14 @@ def read_worker_status(
 
             worker_data.append({
                 "worker_id": str(worker.id),
+                "provider": worker.provider,
                 "worker_name": worker.worker_name,
                 "hostname": worker.hostname,
                 "pid": worker.process_id,
                 "online": online,
-                "state": worker.status if online else "offline",
+                "state": (
+                    worker.status if online else "offline"
+                ),
                 "job_id": (
                     str(worker.active_job_id)
                     if online and worker.active_job_id
@@ -151,42 +179,114 @@ def read_worker_status(
             })
 
         active_workers = [
-            worker for worker in worker_data if worker["online"]
+            worker
+            for worker in worker_data
+            if worker["online"]
         ]
 
         latest = active_workers[0] if active_workers else None
 
+        modal_workers = [
+            worker
+            for worker in active_workers
+            if worker["provider"] == "modal"
+        ]
+
+        kaggle_workers = [
+            worker
+            for worker in active_workers
+            if worker["provider"] == "kaggle"
+        ]
+
         return {
             "online": bool(active_workers),
             "state": latest["state"] if latest else "offline",
+            "provider": (
+                latest["provider"] if latest else None
+            ),
             "job_id": latest["job_id"] if latest else None,
             "pid": latest["pid"] if latest else None,
-            "updated_at": latest["updated_at"] if latest else None,
+            "updated_at": (
+                latest["updated_at"] if latest else None
+            ),
             "heartbeat_age_seconds": (
-                latest["heartbeat_age_seconds"] if latest else None
+                latest["heartbeat_age_seconds"]
+                if latest
+                else None
             ),
             "error": latest["error"] if latest else None,
             "models": latest["models"] if latest else {},
             "workers": worker_data,
             "worker_count": len(active_workers),
+            "providers": {
+                "modal": {
+                    "online": bool(modal_workers),
+                    "worker_count": len(modal_workers),
+                    "workers": modal_workers,
+                },
+                "kaggle": {
+                    "online": bool(kaggle_workers),
+                    "worker_count": len(kaggle_workers),
+                    "workers": kaggle_workers,
+                },
+            },
             "message": (
                 "Inference worker aktif."
                 if active_workers
-                else "Tidak ada inference worker mengirim heartbeat aktif."
+                else (
+                    "Tidak ada inference worker mengirim "
+                    "heartbeat aktif."
+                )
             ),
         }
 
     except Exception as error:
         db.rollback()
+
         return {
             "online": False,
             "state": "unknown",
+            "provider": None,
             "job_id": None,
             "pid": None,
             "updated_at": None,
             "workers": [],
             "worker_count": 0,
-            "message": f"Status worker tidak dapat dibaca: {error}",
+            "providers": {
+                "modal": {
+                    "online": False,
+                    "worker_count": 0,
+                    "workers": [],
+                },
+                "kaggle": {
+                    "online": False,
+                    "worker_count": 0,
+                    "workers": [],
+                },
+            },
+            "message": (
+                f"Status worker tidak dapat dibaca: {error}"
+            ),
         }
+
     finally:
         db.close()
+
+
+# ============================================================
+# IMPORTANT: MODAL APP CALL-SITE CHANGE
+# ============================================================
+#
+# In backend/modal_app.py, find:
+#
+#     worker._heartbeat_loop(heartbeat_stop)
+#
+# Replace it with:
+#
+#     worker._heartbeat_loop(
+#         heartbeat_stop,
+#         provider=WORKER_PROVIDER,
+#     )
+#
+# This call-site change is required because the heartbeat
+# function now accepts and persists the provider explicitly.

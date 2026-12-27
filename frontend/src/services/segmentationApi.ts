@@ -285,6 +285,8 @@ export async function runModelComparison(
    ASYNCHRONOUS INFERENCE JOB API
 ========================================================= */
 
+export type InferenceProvider = "modal" | "kaggle";
+
 export type RequestedInferenceModel =
   | "attention_unet"
   | "yolo11_seg"
@@ -295,6 +297,7 @@ export interface InferenceJob {
   id: string;
   image_id: string;
   requested_model: RequestedInferenceModel;
+  provider: InferenceProvider;
   confidence: number | null;
   attention_threshold: number | null;
   dataset_version_image_id?: string | null;
@@ -311,6 +314,7 @@ export interface InferenceJob {
 export async function createInferenceJob(payload: {
   image_id: string;
   requested_model: RequestedInferenceModel;
+  provider?: InferenceProvider;
   confidence?: number;
   attention_threshold?: number | null;
   dataset_version_image_id?: string | null;

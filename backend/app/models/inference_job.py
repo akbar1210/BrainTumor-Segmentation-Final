@@ -37,6 +37,10 @@ class InferenceJob(Base):
             "attempt_count >= 0",
             name="ck_inference_jobs_attempt_count",
         ),
+        CheckConstraint(
+            "provider IN ('modal', 'kaggle')",
+            name="ck_inference_jobs_provider",
+        ),
         Index(
             "ix_inference_jobs_status_created_at",
             "status",
@@ -50,6 +54,12 @@ class InferenceJob(Base):
         Index(
             "ix_inference_jobs_worker_id",
             "worker_id",
+        ),
+        Index(
+            "ix_inference_jobs_provider_status_created_at",
+            "provider",
+            "status",
+            "created_at",
         ),
     )
 
@@ -101,6 +111,14 @@ class InferenceJob(Base):
         ),
         nullable=True,
         index=True,
+    )
+
+    # Assigned inference provider
+    provider: Mapped[str] = mapped_column(
+        String(20),
+        default="modal",
+        server_default="modal",
+        nullable=False,
     )
 
     # Job status

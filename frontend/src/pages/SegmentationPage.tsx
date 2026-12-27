@@ -29,6 +29,7 @@ import {
 import type {
   DatasetProvenanceOption,
   AIModelStatus,
+  InferenceProvider,
 } from "../services/segmentationApi";
 
 import type {
@@ -455,6 +456,9 @@ export default function SegmentationPage() {
       // Penyimpanan preferensi bersifat opsional; inference tetap berjalan.
     }
   }, [confidence]);
+
+  const [inferenceProvider, setInferenceProvider] =
+    useState<InferenceProvider>("modal");
 
   const [loadingAttention, setLoadingAttention] =
     useState(false);
@@ -1035,6 +1039,7 @@ export default function SegmentationPage() {
     const job = await createInferenceJob({
       image_id: imageId,
       requested_model: requestedModel,
+      provider: inferenceProvider,
       confidence: confidenceValue,
       attention_threshold: automaticAttentionThreshold ? null : attentionThresholdValue,
       dataset_version_image_id: selectedProvenanceId || null,
@@ -2122,6 +2127,24 @@ export default function SegmentationPage() {
 
           {canRunInference ? (
             <div className="mt-5 space-y-5">
+              <div>
+                <label htmlFor="inference-provider" className="mb-2 block text-sm font-medium text-slate-700">
+                  Inference worker provider
+                </label>
+                <select
+                  id="inference-provider"
+                  value={inferenceProvider}
+                  onChange={(event) => setInferenceProvider(event.target.value as InferenceProvider)}
+                  disabled={isInferenceRunning}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 disabled:bg-slate-100"
+                >
+                  <option value="modal">Modal — primary worker</option>
+                  <option value="kaggle">Kaggle — Notebook GPU worker</option>
+                </select>
+                <p className="mt-1 text-xs text-slate-500">
+                  Job Kaggle tetap queued jika Notebook tidak aktif. Setiap worker hanya mengambil job provider masing-masing.
+                </p>
+              </div>
               <div>
                 <label className="mb-2 flex items-center gap-2 text-sm text-slate-700">
                   <input type="checkbox" checked={automaticAttentionThreshold} onChange={(event) => setAutomaticAttentionThreshold(event.target.checked)} />
