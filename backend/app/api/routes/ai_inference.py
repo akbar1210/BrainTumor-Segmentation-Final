@@ -145,9 +145,11 @@ def dispatch_modal_worker() -> bool:
 # GITHUB ACTIONS -> KAGGLE WORKER DISPATCH
 # ============================================================
 
-def dispatch_kaggle_worker() -> bool:
+def dispatch_kaggle_workflow(job_id: UUID) -> bool:
     """
-    Trigger the repository workflow that runs the existing Kaggle notebook.
+    Trigger the GitHub Actions workflow that runs the existing
+    Kaggle inference notebook.
+
     The inference job must already be committed to Neon.
     """
 
@@ -162,18 +164,19 @@ def dispatch_kaggle_worker() -> bool:
     ).strip()
 
     workflow_file = os.getenv(
-        "KAGGLE_WORKFLOW_FILE",
+        "GITHUB_WORKFLOW_FILE",
         "kaggle-inference.yml",
     ).strip()
 
-    branch = os.getenv(
-        "KAGGLE_WORKFLOW_REF",
+    workflow_ref = os.getenv(
+        "GITHUB_WORKFLOW_REF",
         "deployment-prep",
     ).strip()
 
     if not github_token:
         logger.error(
-            "GitHub Actions dispatch configuration is missing."
+            "Kaggle dispatch configuration is missing "
+            "GITHUB_ACTIONS_TOKEN."
         )
         return False
 
@@ -181,10 +184,30 @@ def dispatch_kaggle_worker() -> bool:
         not repository
         or "/" not in repository
         or not workflow_file
-        or not branch
+        or not workflow_ref
     ):
         logger.error(
-            "GitHub Actions dispatch configuration is invalid."
+            "Kaggle GitHub Actions dispatch configuration is invalid."
+        )
+        return False
+
+    # Keep the repository identifier and workflow path within the
+    # GitHub API path.
+    if any(
+        part in repository
+        for part in ("..", "\\", "?", "#")
+    ):
+        logger.error(
+            "GITHUB_REPOSITORY contains an invalid path."
+        )
+        return False
+
+    if any(
+        part in workflow_file
+        for part in ("..", "\\", "?", "#")
+    ):
+        logger.error(
+            "GITHUB_WORKFLOW_FILE contains an invalid path."
         )
         return False
 
@@ -194,46 +217,49 @@ def dispatch_kaggle_worker() -> bool:
         f"{workflow_file}/dispatches"
     )
 
+    payload = {
+        "ref": workflow_ref,
+        "inputs": {
+            "reason": f"inference job {job_id}",
+        },
+    }
+
     request = Request(
         url=dispatch_url,
-        data=json.dumps({
-            "ref": branch,
-            "inputs": {
-                "reason": "new Kaggle inference job",
-            },
-        }).encode("utf-8"),
+        data=json.dumps(payload).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {github_token}",
             "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {github_token}",
             "X-GitHub-Api-Version": "2022-11-28",
             "Content-Type": "application/json",
-            "User-Agent": "BrainTumor-Segmentation",
+            "User-Agent": "BrainTumor-Segmentation-Final",
         },
         method="POST",
     )
 
     try:
         with urlopen(request, timeout=20) as response:
-            # GitHub workflow_dispatch commonly returns HTTP 204.
-            accepted = 200 <= response.status < 300
+            dispatched = 200 <= response.status < 300
 
-            if accepted:
+            if dispatched:
                 logger.info(
-                    "GitHub Actions accepted Kaggle worker dispatch."
+                    "GitHub Actions accepted Kaggle dispatch "
+                    "for inference job %s.",
+                    job_id,
                 )
 
-            return accepted
+            return dispatched
 
     except HTTPError as error:
         logger.error(
-            "GitHub Actions dispatch HTTP error: %s",
+            "GitHub workflow dispatch HTTP error: %s",
             error.code,
         )
         return False
 
     except (URLError, TimeoutError, OSError, ValueError) as error:
         logger.error(
-            "GitHub Actions dispatch failed: %s",
+            "GitHub workflow dispatch failed: %s",
             type(error).__name__,
         )
         return False
@@ -250,9 +276,10 @@ def require_synchronous_inference_enabled() -> None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Inferensi sinkron dinonaktifkan pada deployment production. "
-                "Gunakan endpoint job asynchronous /api/ai/inference/jobs "
-                "yang diproses oleh dedicated AI worker."
+                "Inferensi sinkron dinonaktifkan pada deployment "
+                "production. Gunakan endpoint job asynchronous "
+                "/api/ai/inference/jobs yang diproses oleh "
+                "dedicated AI worker."
             ),
         )
 
@@ -444,7 +471,9 @@ def inference_health(
             models["yolo11_seg"]["loaded"]
         )
 
-        from app.services.ai.worker_status import read_worker_status
+        from app.services.ai.worker_status import (
+            read_worker_status,
+        )
 
         worker = read_worker_status()
 
@@ -629,7 +658,9 @@ def create_inference_job(
                 db=db,
                 user=current_user,
                 image_id=mri.id,
-                dataset_version_image_id=payload.dataset_version_image_id,
+                dataset_version_image_id=(
+                    payload.dataset_version_image_id
+                ),
                 parameters=None,
             )
 
@@ -671,7 +702,9 @@ def create_inference_job(
         provider=payload.provider,
         confidence=payload.confidence,
         attention_threshold=payload.attention_threshold,
-        dataset_version_image_id=payload.dataset_version_image_id,
+        dataset_version_image_id=(
+            payload.dataset_version_image_id
+        ),
         status="queued",
         progress=0,
         stage="Waiting for worker",
@@ -688,7 +721,9 @@ def create_inference_job(
             action="inference.queued",
             entity_type="inference_job",
             entity_id=job.id,
-            description="Pengguna mengirim pekerjaan inferensi AI.",
+            description=(
+                "Pengguna mengirim pekerjaan inferensi AI."
+            ),
             details={
                 "image_id": str(mri.id),
                 "requested_model": job.requested_model,
@@ -705,30 +740,35 @@ def create_inference_job(
 
     # --------------------------------------------------------
     # 5. Dispatch according to the selected provider.
-    # Modal is push-dispatched; Kaggle is a pull worker polling Neon.
+    # The database commit above must complete before either
+    # provider is triggered.
+    # --------------------------------------------------------
 
     if job.provider == "modal":
         dispatched = dispatch_modal_worker()
 
         if dispatched:
             message = (
-                "Inference job dibuat dan dispatch Modal diterima. "
-                "Ini belum berarti inferensi sudah selesai."
+                "Inference job dibuat dan dispatch Modal "
+                "diterima. Ini belum berarti inferensi sudah "
+                "selesai."
             )
             dispatch_status = "dispatched"
         else:
             message = (
-                "Inference job tersimpan, tetapi dispatch Modal gagal. "
-                "Job tetap queued dan perlu dicoba kembali."
+                "Inference job tersimpan, tetapi dispatch "
+                "Modal gagal. Job tetap queued dan perlu "
+                "dicoba kembali."
             )
             dispatch_status = "pending"
             logger.warning(
-                "Inference job %s remains queued; Modal dispatch failed.",
+                "Inference job %s remains queued; "
+                "Modal dispatch failed.",
                 job.id,
             )
 
     elif job.provider == "kaggle":
-        dispatched = dispatch_kaggle_worker()
+        dispatched = dispatch_kaggle_workflow(job.id)
 
         if dispatched:
             message = (
@@ -744,6 +784,7 @@ def create_inference_job(
                 "dicoba kembali setelah konfigurasi GitHub diperiksa."
             )
             dispatch_status = "pending_github_actions"
+
             logger.warning(
                 "Inference job %s remains queued; "
                 "GitHub Actions dispatch failed.",
@@ -841,7 +882,9 @@ def get_inference_worker_status(
 ):
     """Return worker heartbeats stored globally in the database."""
 
-    from app.services.ai.worker_status import read_worker_status
+    from app.services.ai.worker_status import (
+        read_worker_status,
+    )
 
     return {
         "success": True,

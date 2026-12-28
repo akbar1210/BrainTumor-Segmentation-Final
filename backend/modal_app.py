@@ -27,16 +27,21 @@ logger = logging.getLogger(__name__)
 APP_NAME = "brain-tumor-segmentation"
 SECRET_NAME = "brain-tumor-worker-secrets"
 WORKER_TOKEN_ENV = "WORKER_TRIGGER_TOKEN"
-
-# This deployment is the primary Modal worker.
 WORKER_PROVIDER = "modal"
+
+# Default: CPU for the first connectivity/inference smoke test.
+# GPU can be selected at deploy time by setting MODAL_GPU in the
+# local shell, for example T4 or A10G. Do not enable GPU until the
+# CPU connectivity test passes and the Modal cost is understood.
+MODAL_GPU = os.getenv("MODAL_GPU", "").strip() or None
 
 app = modal.App(APP_NAME)
 
 
 # =========================================================
 # AI WORKER IMAGE
-# Contains TensorFlow, PyTorch, Ultralytics and both models.
+# Run `modal deploy modal_app.py` from the backend directory.
+# context_dir=".." points Docker COPY commands to project root.
 # =========================================================
 
 worker_image = modal.Image.from_dockerfile(
@@ -47,7 +52,6 @@ worker_image = modal.Image.from_dockerfile(
 
 # =========================================================
 # LIGHTWEIGHT DISPATCH IMAGE
-# Contains FastAPI only. Does not load AI models.
 # =========================================================
 
 dispatch_image = modal.Image.debian_slim(
@@ -85,54 +89,42 @@ worker_secrets = modal.Secret.from_name(
     timeout=3600,
     startup_timeout=900,
     max_containers=5,
+    gpu=MODAL_GPU,
 )
 def process_one_job():
     """
-    Process exactly one inference job assigned to Modal.
+    Process one queued job assigned to provider="modal".
 
-    Provider isolation:
-    - claims only jobs with provider="modal"
-    - processes only jobs with provider="modal"
-
-    Uses the existing inference worker implementation:
-    - claim_next_job(provider=...)
-    - process_job(job_id, provider=...)
-    - _heartbeat_loop()
-    - write_status()
+    Job status in Neon remains the source of truth. The function
+    checks the final database status after process_job returns,
+    because process_job handles inference errors internally and
+    can mark a job failed without raising an exception here.
     """
 
-    from app.workers import inference_worker as worker
-
+    worker = None
     heartbeat_stop = threading.Event()
     heartbeat_thread = None
     job_id = None
 
     try:
+        # Import inside try so cleanup is safe if import fails.
+        from app.workers import inference_worker as worker
+
         logger.info(
-            "Starting %s inference worker.",
+            "Starting %s inference worker. GPU=%s",
             WORKER_PROVIDER,
+            MODAL_GPU or "disabled (CPU)",
         )
 
-        # -------------------------------------------------
-        # RESET WORKER STATE
-        # -------------------------------------------------
-
         worker.LOST_LEASE_EVENT.clear()
-        worker.ACTIVE_JOB_ID = None
-
-        # -------------------------------------------------
-        # WRITE STARTING STATUS
-        # -------------------------------------------------
+        worker.set_active_job(None)
 
         worker.write_status(
             state="starting",
             provider=WORKER_PROVIDER,
         )
 
-        # -------------------------------------------------
-        # CLAIM ONE MODAL JOB
-        # -------------------------------------------------
-
+        # Claim only Modal jobs. Kaggle jobs remain isolated.
         job_id = worker.claim_next_job(
             provider=WORKER_PROVIDER,
         )
@@ -161,11 +153,7 @@ def process_one_job():
             job_id,
         )
 
-        worker.ACTIVE_JOB_ID = str(job_id)
-
-        # -------------------------------------------------
-        # START LEASE HEARTBEAT
-        # -------------------------------------------------
+        worker.set_active_job(job_id)
 
         heartbeat_thread = threading.Thread(
             target=worker._heartbeat_loop,
@@ -176,22 +164,13 @@ def process_one_job():
             name="modal-inference-heartbeat",
             daemon=True,
         )
-
         heartbeat_thread.start()
-
-        # -------------------------------------------------
-        # WRITE RUNNING STATUS
-        # -------------------------------------------------
 
         worker.write_status(
             state="running",
             job_id=str(job_id),
             provider=WORKER_PROVIDER,
         )
-
-        # -------------------------------------------------
-        # PROCESS INFERENCE
-        # -------------------------------------------------
 
         logger.info(
             "Processing %s inference job: %s",
@@ -204,18 +183,39 @@ def process_one_job():
             provider=WORKER_PROVIDER,
         )
 
-        logger.info(
-            "%s inference processing finished: %s",
-            WORKER_PROVIDER,
-            job_id,
-        )
+        # process_job catches inference exceptions and persists
+        # failed status. Read Neon to avoid falsely reporting
+        # success merely because the Python function returned.
+        final_status, _owner_id = worker.get_job_state(job_id)
+
+        completed = final_status == "completed"
+
+        if not completed:
+            logger.error(
+                "Modal job %s ended with database status=%s",
+                job_id,
+                final_status,
+            )
+        else:
+            logger.info(
+                "Modal inference job completed: %s",
+                job_id,
+            )
 
         return {
-            "success": True,
+            "success": completed,
             "processed": True,
             "provider": WORKER_PROVIDER,
             "job_id": str(job_id),
-            "message": "Modal inference job processing finished.",
+            "job_status": final_status,
+            "message": (
+                "Modal inference completed."
+                if completed
+                else (
+                    "Modal worker returned; inspect the "
+                    "inference job status in Neon."
+                )
+            ),
         }
 
     except Exception:
@@ -226,26 +226,15 @@ def process_one_job():
         raise
 
     finally:
-        # -------------------------------------------------
-        # STOP HEARTBEAT
-        # -------------------------------------------------
-
         heartbeat_stop.set()
 
         if heartbeat_thread is not None:
             heartbeat_thread.join(timeout=10)
 
-        # -------------------------------------------------
-        # RESET LOCAL WORKER STATE
-        # -------------------------------------------------
-
         if worker is not None:
-            worker.ACTIVE_JOB_ID = None
+            worker.set_active_job(None)
             worker.LOST_LEASE_EVENT.clear()
 
-            # ---------------------------------------------
-            # WRITE FINAL WORKER STATUS
-            # ---------------------------------------------
             try:
                 worker.write_status(
                     state="stopped",
@@ -273,18 +262,9 @@ def process_one_job():
 )
 def dispatch_inference(request: Request):
     """
-    Authenticated HTTP endpoint.
-
-    This endpoint only dispatches the Modal worker.
-    AI inference runs in a separate Modal container.
-
-    The worker claims only jobs whose provider is "modal".
-    Kaggle jobs are not claimed by this endpoint.
+    Authenticated endpoint. It dispatches the Modal worker only.
+    It does not execute AI inference inside the lightweight endpoint.
     """
-
-    # -----------------------------------------------------
-    # VALIDATE WORKER TOKEN
-    # -----------------------------------------------------
 
     expected_token = os.environ.get(
         WORKER_TOKEN_ENV,
@@ -320,10 +300,6 @@ def dispatch_inference(request: Request):
                 "message": "Unauthorized",
             },
         )
-
-    # -----------------------------------------------------
-    # DISPATCH ASYNCHRONOUS MODAL WORKER
-    # -----------------------------------------------------
 
     try:
         process_one_job.spawn()
