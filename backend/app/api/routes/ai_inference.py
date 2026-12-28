@@ -142,6 +142,104 @@ def dispatch_modal_worker() -> bool:
 
 
 # ============================================================
+# GITHUB ACTIONS -> KAGGLE WORKER DISPATCH
+# ============================================================
+
+def dispatch_kaggle_worker() -> bool:
+    """
+    Trigger the repository workflow that runs the existing Kaggle notebook.
+    The inference job must already be committed to Neon.
+    """
+
+    github_token = os.getenv(
+        "GITHUB_ACTIONS_TOKEN",
+        "",
+    ).strip()
+
+    repository = os.getenv(
+        "GITHUB_REPOSITORY",
+        "akbar1210/BrainTumor-Segmentation-Final",
+    ).strip()
+
+    workflow_file = os.getenv(
+        "KAGGLE_WORKFLOW_FILE",
+        "kaggle-inference.yml",
+    ).strip()
+
+    branch = os.getenv(
+        "KAGGLE_WORKFLOW_REF",
+        "deployment-prep",
+    ).strip()
+
+    if not github_token:
+        logger.error(
+            "GitHub Actions dispatch configuration is missing."
+        )
+        return False
+
+    if (
+        not repository
+        or "/" not in repository
+        or not workflow_file
+        or not branch
+    ):
+        logger.error(
+            "GitHub Actions dispatch configuration is invalid."
+        )
+        return False
+
+    dispatch_url = (
+        "https://api.github.com/repos/"
+        f"{repository}/actions/workflows/"
+        f"{workflow_file}/dispatches"
+    )
+
+    request = Request(
+        url=dispatch_url,
+        data=json.dumps({
+            "ref": branch,
+            "inputs": {
+                "reason": "new Kaggle inference job",
+            },
+        }).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {github_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+            "User-Agent": "BrainTumor-Segmentation",
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(request, timeout=20) as response:
+            # GitHub workflow_dispatch commonly returns HTTP 204.
+            accepted = 200 <= response.status < 300
+
+            if accepted:
+                logger.info(
+                    "GitHub Actions accepted Kaggle worker dispatch."
+                )
+
+            return accepted
+
+    except HTTPError as error:
+        logger.error(
+            "GitHub Actions dispatch HTTP error: %s",
+            error.code,
+        )
+        return False
+
+    except (URLError, TimeoutError, OSError, ValueError) as error:
+        logger.error(
+            "GitHub Actions dispatch failed: %s",
+            type(error).__name__,
+        )
+        return False
+
+
+# ============================================================
 # SYNCHRONOUS INFERENCE PROTECTION
 # ============================================================
 
@@ -630,11 +728,27 @@ def create_inference_job(
             )
 
     elif job.provider == "kaggle":
-        message = (
-            "Inference job tersimpan dan menunggu Kaggle Notebook worker. "
-            "Pastikan Notebook aktif agar job dapat diproses."
-        )
-        dispatch_status = "waiting_for_kaggle"
+        dispatched = dispatch_kaggle_worker()
+
+        if dispatched:
+            message = (
+                "Inference job tersimpan dan trigger GitHub Actions "
+                "diterima untuk menjalankan Kaggle worker. "
+                "Ini belum berarti inferensi sudah selesai."
+            )
+            dispatch_status = "dispatched_to_github_actions"
+        else:
+            message = (
+                "Inference job tersimpan, tetapi trigger GitHub Actions "
+                "belum berhasil. Job tetap queued di Neon dan perlu "
+                "dicoba kembali setelah konfigurasi GitHub diperiksa."
+            )
+            dispatch_status = "pending_github_actions"
+            logger.warning(
+                "Inference job %s remains queued; "
+                "GitHub Actions dispatch failed.",
+                job.id,
+            )
 
     else:
         raise HTTPException(
