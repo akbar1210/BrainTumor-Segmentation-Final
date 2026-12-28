@@ -2138,11 +2138,11 @@ export default function SegmentationPage() {
                   disabled={isInferenceRunning}
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 disabled:bg-slate-100"
                 >
-                  <option value="modal">Modal — primary worker</option>
-                  <option value="kaggle">Kaggle — Notebook GPU worker</option>
+                  <option value="modal">Modal — existing fallback worker</option>
+                  <option value="kaggle">Kaggle — automated Notebook worker (GPU → CPU)</option>
                 </select>
                 <p className="mt-1 text-xs text-slate-500">
-                  Job Kaggle tetap queued jika Notebook tidak aktif. Setiap worker hanya mengambil job provider masing-masing.
+                  Kaggle akan dipicu melalui GitHub Actions dan menjalankan notebook yang sudah terdaftar. GPU dicoba terlebih dahulu; CPU menjadi fallback jika kegagalan kuota GPU terdeteksi. Modal tetap tersedia selama transisi.
                 </p>
               </div>
               <div>
