@@ -1,10 +1,11 @@
+
 name: Kaggle Inference Worker
 
 on:
   workflow_dispatch:
     inputs:
       reason:
-        description: "Why the Kaggle worker was triggered"
+        description: "Reason for triggering the Kaggle inference worker"
         required: false
         type: string
         default: "new inference job"
@@ -12,140 +13,372 @@ on:
 permissions:
   contents: read
 
-# Do not cancel an active worker. New triggers wait and run after it.
+# One Kaggle notebook must not receive overlapping executions.
+# Queue up to 100 pending workflow runs instead of replacing older ones.
 concurrency:
   group: kaggle-inference-worker
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   run-kaggle-worker:
+    name: Run Kaggle Inference Notebook
     runs-on: ubuntu-latest
     timeout-minutes: 240
+
     steps:
+      # ------------------------------------------------------
+      # 1. CHECKOUT
+      # ------------------------------------------------------
       - name: Checkout deployment branch
         uses: actions/checkout@v4
         with:
           ref: deployment-prep
+          persist-credentials: false
 
+      # ------------------------------------------------------
+      # 2. PYTHON
+      # ------------------------------------------------------
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
+      # ------------------------------------------------------
+      # 3. KAGGLE CLI
+      # ------------------------------------------------------
       - name: Install Kaggle CLI
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install kaggle
+          python -m pip install --upgrade "kaggle>=1.8.4"
+          kaggle --version
 
-      - name: Configure Kaggle credentials
+      # ------------------------------------------------------
+      # 4. KAGGLE AUTHENTICATION
+      # ------------------------------------------------------
+      - name: Configure Kaggle API token
+        shell: bash
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
-          if [ -z "$KAGGLE_API_TOKEN" ]; then
-            echo "::error::GitHub secret KAGGLE_API_TOKEN is not configured."
+          set -euo pipefail
+
+          if [ -z "${KAGGLE_API_TOKEN:-}" ]; then
+            echo "::error::GitHub secret KAGGLE_API_TOKEN is missing."
             exit 1
           fi
+
+          echo "::add-mask::$KAGGLE_API_TOKEN"
           echo "KAGGLE_API_TOKEN=$KAGGLE_API_TOKEN" >> "$GITHUB_ENV"
 
-      - name: Pull the existing Kaggle notebook
-        env:
-          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
-        run: |
-          mkdir -p kaggle-runtime
-          kaggle kernels pull "$KAGGLE_KERNEL_ID" -p kaggle-runtime -m
-          test -f kaggle-runtime/kernel-metadata.json
-          NOTEBOOK_FILE="$(python -c 'import json,pathlib; p=pathlib.Path("kaggle-runtime/kernel-metadata.json"); print(json.loads(p.read_text())["code_file"])')"
-          test -f "kaggle-runtime/$NOTEBOOK_FILE"
-          echo "NOTEBOOK_FILE=$NOTEBOOK_FILE" >> "$GITHUB_ENV"
+          echo "Kaggle authentication configuration is present."
 
-      - name: Run with GPU, then CPU only for accelerator quota failures
+      # ------------------------------------------------------
+      # 5. PULL EXISTING KAGGLE NOTEBOOK
+      # ------------------------------------------------------
+      - name: Pull existing Kaggle notebook
+        shell: bash
         env:
           KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
-        shell: bash
         run: |
-          set +e
+          set -euo pipefail
+
+          mkdir -p kaggle-runtime
+
+          kaggle kernels pull \
+            "$KAGGLE_KERNEL_ID" \
+            -p kaggle-runtime \
+            -m
+
           python - <<'PY'
           import json
           from pathlib import Path
-          p = Path("kaggle-runtime/kernel-metadata.json")
-          m = json.loads(p.read_text())
-          m["enable_gpu"] = "true"
-          m["machine_shape"] = "NvidiaTeslaT4"
-          p.write_text(json.dumps(m, indent=2) + "\n")
+
+          root = Path("kaggle-runtime").resolve()
+          metadata_path = root / "kernel-metadata.json"
+
+          if not metadata_path.is_file():
+              raise SystemExit("kernel-metadata.json was not downloaded.")
+
+          metadata = json.loads(
+              metadata_path.read_text(encoding="utf-8")
+          )
+
+          code_file = metadata.get("code_file")
+
+          if not isinstance(code_file, str) or not code_file.strip():
+              raise SystemExit("Kaggle metadata has no valid code_file.")
+
+          notebook_path = (root / code_file).resolve()
+
+          if root not in notebook_path.parents:
+              raise SystemExit("Invalid notebook path in metadata.")
+
+          if not notebook_path.is_file():
+              raise SystemExit(
+                  f"Kaggle notebook file not found: {code_file}"
+              )
+
+          print(f"Notebook found: {code_file}")
+          print(f"Kernel ID: {metadata.get('id', 'not specified')}")
+          print("Kaggle metadata validation passed.")
           PY
 
-          echo "Submitting Kaggle GPU execution..."
-          GPU_OUTPUT="$(kaggle kernels push -p kaggle-runtime --accelerator NvidiaTeslaT4 2>&1)"
-          GPU_CODE=$?
-          echo "$GPU_OUTPUT"
+      # ------------------------------------------------------
+      # 6. CONFIGURE GPU
+      # ------------------------------------------------------
+      - name: Configure Kaggle GPU T4
+        shell: bash
+        run: |
+          set -euo pipefail
 
-          if [ "$GPU_CODE" -ne 0 ]; then
-            if echo "$GPU_OUTPUT" | grep -Eiq 'quota|gpu.*(limit|unavailable|exhaust)|accelerator.*(unavailable|limit)|not enough.*gpu'; then
-              echo "GPU quota/unavailability detected; retrying with CPU."
-            else
-              echo "::error::GPU submission failed for a reason not classified as GPU quota. No CPU retry will be attempted."
-              exit "$GPU_CODE"
-            fi
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("kaggle-runtime/kernel-metadata.json")
+
+          metadata = json.loads(
+              path.read_text(encoding="utf-8")
+          )
+
+          metadata["enable_internet"] = "true"
+          metadata["enable_gpu"] = "true"
+          metadata["machine_shape"] = "NvidiaTeslaT4"
+
+          path.write_text(
+              json.dumps(metadata, indent=2) + "\n",
+              encoding="utf-8",
+          )
+
+          print("Internet: enabled")
+          print("GPU: enabled")
+          print("Accelerator: NvidiaTeslaT4")
+          PY
+
+      # ------------------------------------------------------
+      # 7. SUBMIT GPU EXECUTION
+      # ------------------------------------------------------
+      - name: Submit Kaggle GPU execution
+        id: gpu_submit
+        shell: bash
+        env:
+          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
+        run: |
+          set -uo pipefail
+
+          echo "Submitting Kaggle notebook with GPU T4..."
+
+          if GPU_OUTPUT=$(
+            kaggle kernels push \
+              -p kaggle-runtime \
+              --accelerator NvidiaTeslaT4 2>&1
+          ); then
+            echo "$GPU_OUTPUT"
+            echo "fallback=false" >> "$GITHUB_OUTPUT"
+            echo "submitted=true" >> "$GITHUB_OUTPUT"
+            echo "GPU submission accepted."
           else
-            echo "GPU submission accepted. Waiting for Kaggle run status..."
-            GPU_TERMINAL=""
-            for i in $(seq 1 90); do
-              STATUS="$(kaggle kernels status "$KAGGLE_KERNEL_ID" 2>&1)"
-              echo "$STATUS"
-              if echo "$STATUS" | grep -Eiq 'complete|completed'; then
-                GPU_TERMINAL="complete"
-                break
-              fi
-              if echo "$STATUS" | grep -Eiq 'error|failed'; then
-                LOGS="$(kaggle kernels logs "$KAGGLE_KERNEL_ID" 2>&1 || true)"
-                echo "$LOGS"
-                if echo "$STATUS $LOGS" | grep -Eiq 'quota|gpu.*(limit|unavailable|exhaust)|accelerator.*(unavailable|limit)|not enough.*gpu'; then
-                  GPU_TERMINAL="quota"
-                  break
-                fi
-                echo "::error::Kaggle GPU notebook failed for a non-quota reason. CPU retry is intentionally skipped."
-                exit 1
-              fi
-              sleep 60
-            done
+            GPU_CODE=$?
+            echo "$GPU_OUTPUT"
 
-            if [ "$GPU_TERMINAL" = "complete" ]; then
-              echo "Kaggle GPU execution completed."
-              exit 0
-            fi
-            if [ "$GPU_TERMINAL" != "quota" ]; then
-              echo "::error::Timed out waiting for Kaggle GPU execution."
-              exit 1
+            if echo "$GPU_OUTPUT" | grep -Eiq \
+              'quota|gpu.*(limit|unavailable|exhaust|not available)|accelerator.*(unavailable|limit|quota)|not enough.*gpu|no gpu'; then
+
+              echo "GPU quota or accelerator unavailability detected."
+              echo "fallback=true" >> "$GITHUB_OUTPUT"
+              echo "submitted=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::GPU submission failed for a non-quota reason."
+              exit "$GPU_CODE"
             fi
           fi
 
-          echo "Submitting the same Kaggle notebook with CPU..."
+      # ------------------------------------------------------
+      # 8. MONITOR GPU EXECUTION
+      # ------------------------------------------------------
+      - name: Monitor Kaggle GPU execution
+        id: gpu_monitor
+        if: steps.gpu_submit.outputs.submitted == 'true'
+        shell: bash
+        env:
+          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
+        run: |
+          set -uo pipefail
+
+          echo "Monitoring Kaggle GPU execution..."
+
+          for i in $(seq 1 90); do
+
+            if STATUS=$(kaggle kernels status "$KAGGLE_KERNEL_ID" 2>&1); then
+              STATUS_CODE=0
+            else
+              STATUS_CODE=$?
+            fi
+
+            echo "Status check $i/90"
+            echo "$STATUS"
+
+            if echo "$STATUS" | grep -Eiq \
+              '(^|[^[:alpha:]])(complete|completed)([^[:alpha:]]|$)'; then
+
+              echo "GPU execution completed successfully."
+              echo "fallback=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            if echo "$STATUS" | grep -Eiq \
+              '(^|[^[:alpha:]])(error|failed)([^[:alpha:]]|$)'; then
+
+              echo "Kaggle GPU execution reported an error."
+
+              LOGS=$(kaggle kernels logs "$KAGGLE_KERNEL_ID" 2>&1 || true)
+              echo "$LOGS"
+
+              if echo "$STATUS $LOGS" | grep -Eiq \
+                'quota|gpu.*(limit|unavailable|exhaust|not available)|accelerator.*(unavailable|limit|quota)|not enough.*gpu|no gpu'; then
+
+                echo "GPU quota failure detected."
+                echo "fallback=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+
+              echo "::error::Notebook execution failed for a non-quota reason."
+              echo "CPU fallback will not hide this error."
+              exit 1
+            fi
+
+            if [ "$STATUS_CODE" -ne 0 ]; then
+              echo "::error::Unable to retrieve Kaggle execution status."
+              exit "$STATUS_CODE"
+            fi
+
+            sleep 60
+          done
+
+          echo "::error::GPU execution exceeded the 90-minute monitoring window."
+          echo "No automatic CPU retry will be performed after a timeout."
+          exit 1
+
+      # ------------------------------------------------------
+      # 9. CPU FALLBACK CONFIGURATION
+      # ------------------------------------------------------
+      - name: Configure Kaggle CPU fallback
+        if: >-
+          steps.gpu_submit.outputs.fallback == 'true' ||
+          steps.gpu_monitor.outputs.fallback == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
           python - <<'PY'
           import json
           from pathlib import Path
-          p = Path("kaggle-runtime/kernel-metadata.json")
-          m = json.loads(p.read_text())
-          m["enable_gpu"] = "false"
-          m["machine_shape"] = ""
-          p.write_text(json.dumps(m, indent=2) + "\n")
+
+          path = Path("kaggle-runtime/kernel-metadata.json")
+
+          metadata = json.loads(
+              path.read_text(encoding="utf-8")
+          )
+
+          metadata["enable_internet"] = "true"
+          metadata["enable_gpu"] = "false"
+          metadata["machine_shape"] = ""
+
+          path.write_text(
+              json.dumps(metadata, indent=2) + "\n",
+              encoding="utf-8",
+          )
+
+          print("Internet: enabled")
+          print("GPU: disabled")
+          print("Execution mode: CPU")
           PY
 
+      # ------------------------------------------------------
+      # 10. SUBMIT CPU FALLBACK
+      # ------------------------------------------------------
+      - name: Submit Kaggle CPU fallback
+        id: cpu_submit
+        if: >-
+          steps.gpu_submit.outputs.fallback == 'true' ||
+          steps.gpu_monitor.outputs.fallback == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Submitting Kaggle notebook using CPU..."
+
           kaggle kernels push -p kaggle-runtime
-          echo "CPU execution submitted. Monitoring status..."
+
+          echo "CPU submission accepted."
+
+      # ------------------------------------------------------
+      # 11. MONITOR CPU EXECUTION
+      # ------------------------------------------------------
+      - name: Monitor Kaggle CPU execution
+        if: >-
+          steps.gpu_submit.outputs.fallback == 'true' ||
+          steps.gpu_monitor.outputs.fallback == 'true'
+        shell: bash
+        env:
+          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
+        run: |
+          set -uo pipefail
+
+          echo "Monitoring Kaggle CPU execution..."
+
           for i in $(seq 1 90); do
-            STATUS="$(kaggle kernels status "$KAGGLE_KERNEL_ID" 2>&1)"
+
+            if STATUS=$(kaggle kernels status "$KAGGLE_KERNEL_ID" 2>&1); then
+              STATUS_CODE=0
+            else
+              STATUS_CODE=$?
+            fi
+
+            echo "CPU status check $i/90"
             echo "$STATUS"
-            if echo "$STATUS" | grep -Eiq 'complete|completed'; then
-              echo "Kaggle CPU execution completed."
+
+            if echo "$STATUS" | grep -Eiq \
+              '(^|[^[:alpha:]])(complete|completed)([^[:alpha:]]|$)'; then
+
+              echo "Kaggle CPU execution completed successfully."
               exit 0
             fi
-            if echo "$STATUS" | grep -Eiq 'error|failed'; then
-              LOGS="$(kaggle kernels logs "$KAGGLE_KERNEL_ID" 2>&1 || true)"
+
+            if echo "$STATUS" | grep -Eiq \
+              '(^|[^[:alpha:]])(error|failed)([^[:alpha:]]|$)'; then
+
+              LOGS=$(kaggle kernels logs "$KAGGLE_KERNEL_ID" 2>&1 || true)
               echo "$LOGS"
+
               echo "::error::Kaggle CPU execution failed."
               exit 1
             fi
+
+            if [ "$STATUS_CODE" -ne 0 ]; then
+              echo "::error::Unable to retrieve Kaggle CPU status."
+              exit "$STATUS_CODE"
+            fi
+
             sleep 60
           done
-          echo "::error::Timed out waiting for Kaggle CPU execution."
+
+          echo "::error::CPU execution exceeded the 90-minute monitoring window."
           exit 1
+
+      # ------------------------------------------------------
+      # 12. FINAL WORKFLOW SUMMARY
+      # ------------------------------------------------------
+      - name: Execution summary
+        if: success()
+        shell: bash
+        run: |
+          echo "======================================"
+          echo "KAGGLE WORKFLOW FINISHED"
+          echo "======================================"
+          echo "Notebook: braintumor-kaggle-inference-worker"
+          echo "Branch: deployment-prep"
+          echo "Execution submission and monitoring completed."
+          echo "Check Neon inference job records for actual job results."
+          echo "======================================"
