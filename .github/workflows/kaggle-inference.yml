@@ -371,7 +371,7 @@ jobs:
           echo "======================================"
           echo "KAGGLE WORKFLOW FINISHED"
           echo "======================================"
-          echo "Notebook: braintumor-kaggle-inference-worker"
+          echo "Notebook: braintumor-kaggle-inference-worker-v2"
           echo "Branch: deployment-prep"
           echo "Execution submission and monitoring completed."
           echo "Check Neon inference job records for actual job results."
