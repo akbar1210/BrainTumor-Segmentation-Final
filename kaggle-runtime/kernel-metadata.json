@@ -1,6 +1,6 @@
 {
   "id": "akbarbimadi/braintumor-kaggle-inference-worker-v2",
-  "title": "BrainTumor Kaggle Inference Worker",
+  "title": "BrainTumor Kaggle Inference Worker V2",
   "code_file": "braintumor_kaggle_inference_worker.ipynb",
   "language": "python",
   "kernel_type": "notebook",
