@@ -1,0 +1,15 @@
+{
+  "id": "akbarbimadi/braintumor-kaggle-inference-worker-v2",
+  "title": "BrainTumor Kaggle Inference Worker",
+  "code_file": "braintumor_kaggle_inference_worker.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
