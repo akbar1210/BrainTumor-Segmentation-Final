@@ -30,7 +30,7 @@ jobs:
       # 1. CHECKOUT
       # ------------------------------------------------------
       - name: Checkout deployment branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: deployment-prep
           persist-credentials: false
@@ -39,7 +39,7 @@ jobs:
       # 2. PYTHON
       # ------------------------------------------------------
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
