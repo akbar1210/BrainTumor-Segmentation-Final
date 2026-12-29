@@ -136,8 +136,8 @@ jobs:
               path.read_text(encoding="utf-8")
           )
 
-          metadata["enable_internet"] = "true"
-          metadata["enable_gpu"] = "true"
+          metadata["enable_internet"] = True
+          metadata["enable_gpu"] = True
           metadata["machine_shape"] = "NvidiaTeslaT4"
 
           path.write_text(
@@ -275,8 +275,8 @@ jobs:
               path.read_text(encoding="utf-8")
           )
 
-          metadata["enable_internet"] = "true"
-          metadata["enable_gpu"] = "false"
+          metadata["enable_internet"] = True
+          metadata["enable_gpu"] = False
           metadata.pop("machine_shape", None)
 
           path.write_text(
