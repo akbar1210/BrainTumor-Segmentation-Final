@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -5,8 +6,16 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
+# ============================================================
+# INFERENCE PROVIDER CONFIGURATION
+# ============================================================
+
 InferenceProvider = Literal["modal", "kaggle"]
 
+
+# ============================================================
+# INFERENCE MODEL CONFIGURATION
+# ============================================================
 
 RequestedModel = Literal[
     "attention_unet",
@@ -16,12 +25,18 @@ RequestedModel = Literal[
 ]
 
 
+# ============================================================
+# CREATE INFERENCE JOB
+# ============================================================
+
 class InferenceJobCreate(BaseModel):
     image_id: UUID
 
     requested_model: RequestedModel
 
-    provider: InferenceProvider = "modal"
+    # Kaggle menjadi provider default.
+    # Modal tetap tersedia sebagai fallback.
+    provider: InferenceProvider = "kaggle"
 
     confidence: float = Field(
         default=0.25,
@@ -38,6 +53,10 @@ class InferenceJobCreate(BaseModel):
     dataset_version_image_id: UUID | None = None
 
 
+# ============================================================
+# INFERENCE JOB RESPONSE
+# ============================================================
+
 class InferenceJobResponse(BaseModel):
     model_config = ConfigDict(
         from_attributes=True,
@@ -48,7 +67,8 @@ class InferenceJobResponse(BaseModel):
     created_by_id: UUID | None
 
     requested_model: str
-    provider: InferenceProvider = "modal"
+    provider: InferenceProvider
+
     confidence: float | None
     attention_threshold: float | None = None
     dataset_version_image_id: UUID | None = None

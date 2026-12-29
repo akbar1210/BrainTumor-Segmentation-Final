@@ -458,7 +458,7 @@ export default function SegmentationPage() {
   }, [confidence]);
 
   const [inferenceProvider, setInferenceProvider] =
-    useState<InferenceProvider>("modal");
+    useState<InferenceProvider>("kaggle");
 
   const [loadingAttention, setLoadingAttention] =
     useState(false);
