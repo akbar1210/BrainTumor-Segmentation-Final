@@ -74,21 +74,18 @@ jobs:
           echo "Kaggle authentication configuration is present."
 
       # ------------------------------------------------------
-      # 5. PULL EXISTING KAGGLE NOTEBOOK
+      # 5. VALIDATE REPOSITORY NOTEBOOK SOURCE
       # ------------------------------------------------------
-      - name: Pull existing Kaggle notebook
+      - name: Validate Kaggle notebook source
         shell: bash
         env:
-          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
+          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker-v2
         run: |
           set -euo pipefail
 
-          mkdir -p kaggle-runtime
-
-          kaggle kernels pull \
-            "$KAGGLE_KERNEL_ID" \
-            -p kaggle-runtime \
-            -m
+          NOTEBOOK_DIR="kaggle-runtime"
+          test -f "$NOTEBOOK_DIR/kernel-metadata.json"
+          test -f "$NOTEBOOK_DIR/braintumor_kaggle_inference_worker.ipynb"
 
           python - <<'PY'
           import json
@@ -96,32 +93,29 @@ jobs:
 
           root = Path("kaggle-runtime").resolve()
           metadata_path = root / "kernel-metadata.json"
+          notebook_path = root / "braintumor_kaggle_inference_worker.ipynb"
 
-          if not metadata_path.is_file():
-              raise SystemExit("kernel-metadata.json was not downloaded.")
+          metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+          expected_id = "akbarbimadi/braintumor-kaggle-inference-worker-v2"
 
-          metadata = json.loads(
-              metadata_path.read_text(encoding="utf-8")
-          )
-
-          code_file = metadata.get("code_file")
-
-          if not isinstance(code_file, str) or not code_file.strip():
-              raise SystemExit("Kaggle metadata has no valid code_file.")
-
-          notebook_path = (root / code_file).resolve()
-
-          if root not in notebook_path.parents:
-              raise SystemExit("Invalid notebook path in metadata.")
-
-          if not notebook_path.is_file():
+          if metadata.get("id") != expected_id:
               raise SystemExit(
-                  f"Kaggle notebook file not found: {code_file}"
+                  f"Kernel ID mismatch: {metadata.get('id')} != {expected_id}"
               )
 
-          print(f"Notebook found: {code_file}")
-          print(f"Kernel ID: {metadata.get('id', 'not specified')}")
-          print("Kaggle metadata validation passed.")
+          code_file = metadata.get("code_file")
+          if code_file != notebook_path.name:
+              raise SystemExit(
+                  f"Unexpected code_file in metadata: {code_file}"
+              )
+
+          notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
+          if notebook.get("nbformat") != 4 or not notebook.get("cells"):
+              raise SystemExit("Notebook JSON is invalid or contains no cells.")
+
+          print(f"Notebook source validated: {notebook_path}")
+          print(f"Kernel ID: {expected_id}")
+          print(f"Notebook cells: {len(notebook['cells'])}")
           PY
 
       # ------------------------------------------------------
@@ -163,7 +157,7 @@ jobs:
         id: gpu_submit
         shell: bash
         env:
-          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
+          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker-v2
         run: |
           set -uo pipefail
 
@@ -202,7 +196,7 @@ jobs:
         if: steps.gpu_submit.outputs.submitted == 'true'
         shell: bash
         env:
-          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
+          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker-v2
         run: |
           set -uo pipefail
 
@@ -283,7 +277,7 @@ jobs:
 
           metadata["enable_internet"] = "true"
           metadata["enable_gpu"] = "false"
-          metadata["machine_shape"] = ""
+          metadata.pop("machine_shape", None)
 
           path.write_text(
               json.dumps(metadata, indent=2) + "\n",
@@ -322,7 +316,7 @@ jobs:
           steps.gpu_monitor.outputs.fallback == 'true'
         shell: bash
         env:
-          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker
+          KAGGLE_KERNEL_ID: akbarbimadi/braintumor-kaggle-inference-worker-v2
         run: |
           set -uo pipefail
 
