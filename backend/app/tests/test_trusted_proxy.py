@@ -1,4 +1,3 @@
-
 from types import SimpleNamespace
 
 import pytest
@@ -266,4 +265,39 @@ def test_invalid_source_fails_closed(configure_source):
 
     request = make_request()
 
+    assert security.get_client_identifier(request) is None
+
+
+# =========================================================
+# VERCEL
+# =========================================================
+
+def test_vercel_uses_vercel_forwarded_for(configure_source):
+    configure_source("vercel")
+    request = make_request(
+        headers={
+            "x-vercel-id": "sfo1::example-123",
+            "x-vercel-forwarded-for": "203.0.113.44",
+            "x-forwarded-for": "198.51.100.99",
+        },
+    )
+    assert security.get_client_identifier(request) == "203.0.113.44"
+
+
+def test_vercel_requires_platform_marker(configure_source):
+    configure_source("vercel")
+    request = make_request(
+        headers={"x-vercel-forwarded-for": "203.0.113.44"},
+    )
+    assert security.get_client_identifier(request) is None
+
+
+def test_vercel_rejects_forwarded_ip_chain(configure_source):
+    configure_source("vercel")
+    request = make_request(
+        headers={
+            "x-vercel-id": "sfo1::example-123",
+            "x-vercel-forwarded-for": "203.0.113.44, 198.51.100.10",
+        },
+    )
     assert security.get_client_identifier(request) is None

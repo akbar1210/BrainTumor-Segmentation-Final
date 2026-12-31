@@ -8,6 +8,7 @@ from app.core.config import Settings
 def make_settings(**overrides):
     values = {
         "_env_file": None,
+        "environment": "development",
         "database_url": (
             "postgresql://test:test@localhost:5432/brain_tumor"
         ),
@@ -46,29 +47,35 @@ def test_development_configuration_is_valid():
     settings = make_settings()
 
     assert settings.environment == "development"
-    assert settings.database_url.startswith("postgresql+psycopg://")
+    assert settings.database_url.startswith(
+        "postgresql+psycopg://"
+    )
     assert settings.jwt_algorithm == "HS256"
     assert settings.security_headers_enabled is True
-
 
 
 def test_psycopg_v3_url_is_preserved():
     settings = make_settings(
         database_url=(
-            "postgresql+psycopg://test:test@localhost:5432/brain_tumor"
+            "postgresql+psycopg://"
+            "test:test@localhost:5432/brain_tumor"
         )
     )
 
-    assert settings.database_url.startswith("postgresql+psycopg://")
+    assert settings.database_url.startswith(
+        "postgresql+psycopg://"
+    )
 
 
 def test_psycopg2_url_is_rejected():
     with pytest.raises(ValidationError):
         make_settings(
             database_url=(
-                "postgresql+psycopg2://test:test@localhost:5432/brain_tumor"
+                "postgresql+psycopg2://"
+                "test:test@localhost:5432/brain_tumor"
             )
         )
+
 
 def test_invalid_environment_is_rejected():
     with pytest.raises(ValidationError):
@@ -133,4 +140,29 @@ def test_upload_limit_must_not_exceed_request_body_limit():
         make_settings(
             max_upload_size_mb=30,
             max_request_body_mb=25,
+        )
+
+
+def test_vercel_ip_source_requires_trusted_proxy_headers():
+    with pytest.raises(ValidationError):
+        make_settings(
+            client_ip_source="vercel",
+            trusted_proxy_headers=False,
+        )
+
+
+def test_vercel_ip_source_accepts_trusted_proxy_headers():
+    settings = make_settings(
+        client_ip_source="vercel",
+        trusted_proxy_headers=True,
+    )
+
+    assert settings.client_ip_source == "vercel"
+    assert settings.trusted_proxy_headers is True
+
+
+def test_freestyle_api_base_url_must_be_https_origin():
+    with pytest.raises(ValidationError):
+        make_settings(
+            freestyle_api_base_url="http://api.freestyle.sh"
         )

@@ -285,7 +285,7 @@ export async function runModelComparison(
    ASYNCHRONOUS INFERENCE JOB API
 ========================================================= */
 
-export type InferenceProvider = "modal" | "kaggle";
+export type InferenceProvider = "freestyle";
 
 export type RequestedInferenceModel =
   | "attention_unet"

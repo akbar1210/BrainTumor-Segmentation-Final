@@ -1,4 +1,3 @@
-
 import uuid
 from datetime import datetime
 
@@ -23,7 +22,7 @@ class WorkerInstance(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "provider IN ('modal', 'kaggle')",
+            "provider IN ('freestyle')",
             name="ck_worker_instances_provider",
         ),
         Index(
@@ -47,8 +46,8 @@ class WorkerInstance(Base):
 
     provider: Mapped[str] = mapped_column(
         String(20),
-        default="modal",
-        server_default="modal",
+        default="freestyle",
+        server_default="freestyle",
         nullable=False,
     )
 

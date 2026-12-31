@@ -1,4 +1,3 @@
-
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -91,10 +90,18 @@ class Settings(BaseSettings):
     public_registration_enabled: bool = True
     security_headers_enabled: bool = True
 
-    # local | render | railway | northflank
+    # local | vercel | render | railway | northflank
     client_ip_source: str = "local"
 
+    # Only enable when the application is behind a platform proxy whose
+    # forwarding headers are injected/overwritten by that platform.
     trusted_proxy_headers: bool = False
+
+    # Freestyle control-plane credentials are used by the Vercel API only.
+    # Empty values are allowed for local development; dispatch fails closed.
+    freestyle_api_key: str = ""
+    freestyle_vm_id: str = ""
+    freestyle_api_base_url: str = "https://api.freestyle.sh"
 
     # Admin bootstrap
     admin_bootstrap_enabled: bool = False
@@ -153,7 +160,8 @@ class Settings(BaseSettings):
             or parsed.password
         ):
             raise ValueError(
-                "BLOMP_ENDPOINT_URL harus berupa HTTPS endpoint yang valid."
+                "BLOMP_ENDPOINT_URL harus berupa "
+                "HTTPS endpoint yang valid."
             )
 
         return value
@@ -213,16 +221,42 @@ class Settings(BaseSettings):
 
         if value not in {
             "local",
+            "vercel",
             "render",
             "railway",
             "northflank",
         }:
             raise ValueError(
-                "CLIENT_IP_SOURCE harus local, render, "
+                "CLIENT_IP_SOURCE harus local, vercel, render, "
                 "railway, atau northflank."
             )
 
         return value
+
+    @field_validator("freestyle_api_base_url")
+    @classmethod
+    def validate_freestyle_api_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "https"
+            or not parsed.netloc
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError(
+                "FREESTYLE_API_BASE_URL harus berupa "
+                "HTTPS origin yang valid."
+            )
+        return value
+
+    @field_validator("freestyle_api_key", "freestyle_vm_id")
+    @classmethod
+    def normalize_freestyle_values(cls, value: str) -> str:
+        return value.strip()
 
     @field_validator("jwt_algorithm")
     @classmethod
@@ -344,7 +378,8 @@ class Settings(BaseSettings):
         if self.mri_storage_backend == "blomp":
             if not self.blomp_bucket:
                 raise ValueError(
-                    "BLOMP_BUCKET wajib diisi ketika storage backend blomp."
+                    "BLOMP_BUCKET wajib diisi ketika storage "
+                    "backend blomp."
                 )
 
             if not self.blomp_access_key:
@@ -372,6 +407,15 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "ADMIN_INITIAL_PASSWORD minimal 12 karakter."
                 )
+
+        if (
+            self.client_ip_source == "vercel"
+            and not self.trusted_proxy_headers
+        ):
+            raise ValueError(
+                "CLIENT_IP_SOURCE=vercel memerlukan "
+                "TRUSTED_PROXY_HEADERS=true."
+            )
 
         if self.environment == "production":
             secret = self.jwt_secret_key
@@ -415,7 +459,8 @@ class Settings(BaseSettings):
             for origin in self.cors_origins:
                 if not origin.startswith("https://"):
                     raise ValueError(
-                        "CORS production hanya boleh menggunakan HTTPS."
+                        "CORS production hanya boleh menggunakan "
+                        "HTTPS."
                     )
 
         return self

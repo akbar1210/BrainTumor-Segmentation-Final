@@ -1,4 +1,3 @@
-
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -10,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 # INFERENCE PROVIDER CONFIGURATION
 # ============================================================
 
-InferenceProvider = Literal["modal", "kaggle"]
+InferenceProvider = Literal["freestyle"]
 
 
 # ============================================================
@@ -34,9 +33,8 @@ class InferenceJobCreate(BaseModel):
 
     requested_model: RequestedModel
 
-    # Kaggle menjadi provider default.
-    # Modal tetap tersedia sebagai fallback.
-    provider: InferenceProvider = "kaggle"
+    # Dedicated inference worker on Freestyle VM.
+    provider: InferenceProvider = "freestyle"
 
     confidence: float = Field(
         default=0.25,

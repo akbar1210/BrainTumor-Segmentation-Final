@@ -13,54 +13,69 @@ load_dotenv(BACKEND_ROOT / ".env")
 load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
-def resolve_model_path(env_name: str, default: str) -> Path:
-    raw_path = os.getenv(env_name, default).strip()
-    path = Path(raw_path).expanduser()
+def resolve_path(raw_value: str, *, base: Path = PROJECT_ROOT) -> Path:
+    path = Path(raw_value).expanduser()
     if not path.is_absolute():
-        path = PROJECT_ROOT / path
+        path = base / path
     return path.resolve()
 
 
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
+def _required_env(name: str, default: str) -> str:
+    value = os.getenv(name, default).strip()
+    if not value:
+        raise ValueError(f"{name} tidak boleh kosong.")
+    return value
 
-# auto = prefer a valid local artifact, otherwise download from Hugging Face.
-# Explicit local / huggingface modes remain available for deterministic
-# deploys.
-AI_MODEL_SOURCE = os.getenv("AI_MODEL_SOURCE", "auto").strip().lower()
+
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
+AI_MODEL_SOURCE = os.getenv("AI_MODEL_SOURCE", "local").strip().lower()
 if AI_MODEL_SOURCE not in {"auto", "local", "huggingface"}:
     raise ValueError("AI_MODEL_SOURCE harus auto, local, atau huggingface.")
 
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
-_raw_hf_cache = os.getenv("HF_HOME", "").strip()
-if _raw_hf_cache:
-    _hf_cache_path = Path(_raw_hf_cache).expanduser()
-    if not _hf_cache_path.is_absolute():
-        _hf_cache_path = PROJECT_ROOT / _hf_cache_path
-    HF_CACHE_DIR = str(_hf_cache_path.resolve())
-else:
-    HF_CACHE_DIR = None
+MODEL_DIR = resolve_path(
+    os.getenv("MODEL_DIR", str(PROJECT_ROOT / "model-files"))
+)
+HF_CACHE_DIR = str(
+    resolve_path(
+        os.getenv("HF_HOME", str(MODEL_DIR / ".hf-cache"))
+    )
+)
 
-ATTENTION_UNET_REPO_ID = os.getenv(
+ATTENTION_UNET_REPO_ID = _required_env(
     "ATTENTION_UNET_REPO_ID",
     "Yohan1200/braintumor-attention-unet-model",
-).strip()
-ATTENTION_UNET_FILENAME = os.getenv(
+)
+ATTENTION_UNET_FILENAME = _required_env(
     "ATTENTION_UNET_FILENAME", "model.keras"
-).strip()
-YOLO11_REPO_ID = os.getenv(
+)
+YOLO11_REPO_ID = _required_env(
     "YOLO11_REPO_ID",
     "Yohan1200/braintumor-yolo11-model",
-).strip()
-YOLO11_FILENAME = os.getenv("YOLO11_FILENAME", "best.pt").strip()
+)
+YOLO11_FILENAME = _required_env("YOLO11_FILENAME", "best.pt")
 
-# Checkpoint locations are intentionally fixed inside this project.
-# Environment variables cannot redirect model loading to Kaggle/HF/other paths.
-ATTENTION_UNET_PATH = (
-    PROJECT_ROOT / "model-files" / "attention_unet" / "model.keras"
-).resolve()
-YOLO11_MODEL_PATH = (
-    PROJECT_ROOT / "model-files" / "yolo11_seg" / "best.pt"
-).resolve()
+# Filenames are deliberately restricted to a single path component. This
+# prevents an environment value from escaping the persistent model directory.
+for _name, _filename in (
+    ("ATTENTION_UNET_FILENAME", ATTENTION_UNET_FILENAME),
+    ("YOLO11_FILENAME", YOLO11_FILENAME),
+):
+    if Path(_filename).name != _filename or _filename in {".", ".."}:
+        raise ValueError(f"{_name} harus berupa nama file, tanpa direktori.")
+
+ATTENTION_UNET_PATH = resolve_path(
+    os.getenv(
+        "ATTENTION_UNET_PATH",
+        str(MODEL_DIR / "attention_unet" / ATTENTION_UNET_FILENAME),
+    )
+)
+YOLO11_MODEL_PATH = resolve_path(
+    os.getenv(
+        "YOLO11_MODEL_PATH",
+        str(MODEL_DIR / "yolo11_seg" / YOLO11_FILENAME),
+    )
+)
 
 ATTENTION_UNET_INPUT_SIZE = int(
     os.getenv("ATTENTION_UNET_INPUT_SIZE", "512")

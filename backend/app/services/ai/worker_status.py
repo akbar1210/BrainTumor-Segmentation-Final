@@ -10,7 +10,7 @@ from app.models.worker_instance import WorkerInstance
 
 
 DEFAULT_STALE_AFTER_SECONDS = 20
-SUPPORTED_PROVIDERS = {"modal", "kaggle"}
+SUPPORTED_PROVIDERS = {"freestyle"}
 
 
 def _utc_now() -> datetime:
@@ -44,7 +44,7 @@ def _validate_provider(provider: str) -> str:
 def write_worker_status(
     *,
     state: str,
-    provider: str = "modal",
+    provider: str = "freestyle",
     job_id: str | UUID | None = None,
     error: str | None = None,
     models: dict | None = None,
@@ -181,21 +181,15 @@ def read_worker_status(
         active_workers = [
             worker
             for worker in worker_data
-            if worker["online"]
+            if worker["online"] and worker["provider"] == "freestyle"
         ]
 
         latest = active_workers[0] if active_workers else None
 
-        modal_workers = [
+        freestyle_workers = [
             worker
             for worker in active_workers
-            if worker["provider"] == "modal"
-        ]
-
-        kaggle_workers = [
-            worker
-            for worker in active_workers
-            if worker["provider"] == "kaggle"
+            if worker["provider"] == "freestyle"
         ]
 
         return {
@@ -219,15 +213,10 @@ def read_worker_status(
             "workers": worker_data,
             "worker_count": len(active_workers),
             "providers": {
-                "modal": {
-                    "online": bool(modal_workers),
-                    "worker_count": len(modal_workers),
-                    "workers": modal_workers,
-                },
-                "kaggle": {
-                    "online": bool(kaggle_workers),
-                    "worker_count": len(kaggle_workers),
-                    "workers": kaggle_workers,
+                "freestyle": {
+                    "online": bool(freestyle_workers),
+                    "worker_count": len(freestyle_workers),
+                    "workers": freestyle_workers,
                 },
             },
             "message": (
@@ -253,12 +242,7 @@ def read_worker_status(
             "workers": [],
             "worker_count": 0,
             "providers": {
-                "modal": {
-                    "online": False,
-                    "worker_count": 0,
-                    "workers": [],
-                },
-                "kaggle": {
+                "freestyle": {
                     "online": False,
                     "worker_count": 0,
                     "workers": [],
@@ -271,22 +255,3 @@ def read_worker_status(
 
     finally:
         db.close()
-
-
-# ============================================================
-# IMPORTANT: MODAL APP CALL-SITE CHANGE
-# ============================================================
-#
-# In backend/modal_app.py, find:
-#
-#     worker._heartbeat_loop(heartbeat_stop)
-#
-# Replace it with:
-#
-#     worker._heartbeat_loop(
-#         heartbeat_stop,
-#         provider=WORKER_PROVIDER,
-#     )
-#
-# This call-site change is required because the heartbeat
-# function now accepts and persists the provider explicitly.

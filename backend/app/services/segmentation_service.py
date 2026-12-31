@@ -1,4 +1,3 @@
-
 import base64
 import binascii
 import copy
@@ -10,12 +9,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 
+from app.models.inference_job import InferenceJob
 from app.models.mri_image import MRIImage
 from app.models.segmentation_result import SegmentationResult
 from app.models.segmentation_version import SegmentationVersion
@@ -479,15 +479,17 @@ def create_segmentation(
     *,
     inference_job_id: uuid.UUID | None = None,
     model_key: str | None = None,
+    worker_id: uuid.UUID | None = None,
 ) -> SegmentationResult:
     """
     Buat hasil segmentasi dan snapshot versi pertama.
 
     Untuk prediksi worker:
         inference_job_id + model_key menjadi idempotency key.
+        worker_id wajib diberikan dan baris job dikunci sampai commit.
 
     Untuk segmentasi manual:
-        kedua argumen identitas harus None.
+        inference_job_id, model_key, dan worker_id harus None.
     """
 
     # --------------------------------------------------------
@@ -497,6 +499,11 @@ def create_segmentation(
     if (inference_job_id is None) != (model_key is None):
         raise ValueError(
             "inference_job_id dan model_key harus diberikan bersama."
+        )
+
+    if inference_job_id is None and worker_id is not None:
+        raise ValueError(
+            "worker_id hanya boleh diberikan untuk hasil inference."
         )
 
     if inference_job_id is not None:
@@ -515,6 +522,31 @@ def create_segmentation(
                 "model_key harus sama dengan payload.model_name."
             )
 
+        if worker_id is None:
+            raise ValueError(
+                "worker_id wajib diberikan untuk hasil inference."
+            )
+
+        # Lock the job row for the complete segmentation transaction.
+        # This prevents another worker from reclaiming the job while
+        # the mask and its database records are being persisted.
+        owned_job = db.scalar(
+            select(InferenceJob)
+            .where(
+                InferenceJob.id == inference_job_id,
+                InferenceJob.worker_id == worker_id,
+                InferenceJob.status == "running",
+                InferenceJob.lease_expires_at > func.now(),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        if owned_job is None:
+            raise PermissionError(
+                "Worker tidak lagi memiliki lease inference job."
+            )
+
         # Fast path: reuse result from an earlier attempt.
         existing_result = get_inference_segmentation(
             db,
@@ -523,6 +555,9 @@ def create_segmentation(
         )
 
         if existing_result is not None:
+            # Release the job-row lock before returning an idempotent
+            # result so the worker can update the job in another session.
+            db.commit()
             return existing_result
 
     # --------------------------------------------------------

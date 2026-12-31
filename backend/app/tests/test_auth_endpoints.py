@@ -2,12 +2,16 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.main import app
+
 from app.core.auth_security import (
     create_access_token,
     hash_password,
 )
+
 from app.db.session import get_db
+
 from app.models.revoked_token import RevokedToken
 from app.models.user import User
 
@@ -84,7 +88,9 @@ class AuthFakeDatabase:
             elif isinstance(instance, User):
                 if instance.id is None:
                     from uuid import uuid4
+
                     instance.id = uuid4()
+
                 self.users[str(instance.id)] = instance
 
         self.pending.clear()
@@ -114,7 +120,6 @@ def auth_db():
         is_active=True,
     )
 
-    # Generate an ID independently of the database.
     from uuid import uuid4
 
     user.id = uuid4()
@@ -125,14 +130,27 @@ def auth_db():
 
 
 @pytest.fixture
-def auth_client(auth_db):
+def auth_client(auth_db, monkeypatch):
+    # Test-only configuration.
+    # Production settings are not modified.
+    monkeypatch.setattr(
+        settings,
+        "public_registration_enabled",
+        True,
+    )
+
+    # TestClient uses a local client IP.
+    # Prevent Vercel proxy verification from rejecting test requests.
+    monkeypatch.setattr(
+        settings,
+        "client_ip_source",
+        "local",
+    )
+
     def override_get_db():
         yield auth_db
 
     app.dependency_overrides[get_db] = override_get_db
-
-    # Authentication remains active.
-    # Requests must provide real JWT bearer tokens.
 
     try:
         with TestClient(
@@ -174,14 +192,18 @@ def test_public_registration_creates_examiner_and_ignores_requested_role(
     )
 
     assert response.status_code == 201
+
     body = response.json()
+
     assert body["role"] == "examiner"
     assert body["is_active"] is True
 
     created = next(
-        user for user in auth_db.users.values()
+        user
+        for user in auth_db.users.values()
         if user.email == "new-examiner@example.com"
     )
+
     assert created.role == "examiner"
 
 
@@ -274,6 +296,7 @@ def test_logout_revokes_token_and_me_rejects_it(
     )
 
     assert logout_response.status_code == 200
+
     assert logout_response.json()["message"] == (
         "Successfully logged out."
     )

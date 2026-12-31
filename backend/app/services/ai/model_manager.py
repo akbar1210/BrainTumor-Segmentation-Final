@@ -1,12 +1,16 @@
+import shutil
 from pathlib import Path
 from threading import RLock
 
 from app.services.ai.model_config import (
     AI_DEVICE,
+    AI_MODEL_SOURCE,
     ATTENTION_UNET_FILENAME,
     ATTENTION_UNET_INPUT_SIZE,
     ATTENTION_UNET_PATH,
     ATTENTION_UNET_REPO_ID,
+    HF_CACHE_DIR,
+    HF_TOKEN,
     YOLO11_FILENAME,
     YOLO11_INPUT_SIZE,
     YOLO11_MODEL_PATH,
@@ -38,15 +42,11 @@ class AIModelManager:
     def _initial_status(
         local_path: Path, repo_id: str, filename: str
     ) -> dict:
-        # Project policy: checkpoints must always come from model-files/.
-        # Keep legacy env variables readable, but never resolve/download
-        # HF artifacts.
-        reference = str(local_path)
         return {
             "loaded": False,
             "verified": False,
             "loading": False,
-            "path": reference,
+            "path": str(local_path),
             "source": None,
             "error": None,
         }
@@ -54,14 +54,100 @@ class AIModelManager:
     def _model_candidates(
         self, local_path: Path, repo_id: str, filename: str
     ):
-        """Yield only the checkpoint stored inside this project."""
-        if not local_path.is_file() or local_path.stat().st_size <= 0:
+        """Resolve a local checkpoint or download it from Hugging Face.
+
+        AI_MODEL_SOURCE=local: local file is mandatory.
+        AI_MODEL_SOURCE=huggingface: always resolve from the configured
+        HF repo.
+        AI_MODEL_SOURCE=auto: use a non-empty local file first,
+        otherwise HF.
+
+        Downloaded artifacts are copied into MODEL_DIR so the worker can
+        reuse them after process restarts without downloading once per
+        inference job.
+        """
+        local_valid = (
+            local_path.is_file()
+            and local_path.stat().st_size > 0
+        )
+        if AI_MODEL_SOURCE in {"local", "auto"} and local_valid:
+            yield local_path, "local:model-dir"
+            if AI_MODEL_SOURCE == "local":
+                return
+
+        if AI_MODEL_SOURCE == "local":
             raise FileNotFoundError(
-                f"Checkpoint proyek tidak ditemukan atau kosong: "
-                f"{local_path}. Model tidak akan diunduh atau diganti "
-                "dari sumber eksternal."
+                "Checkpoint lokal tidak ditemukan atau kosong: "
+                f"{local_path}"
             )
-        yield local_path, "project:model-files"
+
+        try:
+            from huggingface_hub import hf_hub_download
+        except ImportError as error:
+            raise RuntimeError(
+                "huggingface-hub belum terpasang pada AI worker."
+            ) from error
+
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        downloaded_path = Path(
+            hf_hub_download(
+                repo_id=repo_id,
+                filename=filename,
+                token=HF_TOKEN or None,
+                cache_dir=HF_CACHE_DIR,
+            )
+        )
+        if (
+            not downloaded_path.is_file()
+            or downloaded_path.stat().st_size <= 0
+        ):
+            raise RuntimeError(
+                "Hugging Face mengembalikan checkpoint kosong: "
+                f"{repo_id}/{filename}"
+            )
+        if downloaded_path.resolve() != local_path.resolve():
+            shutil.copy2(downloaded_path, local_path)
+        if (
+            not local_path.is_file()
+            or local_path.stat().st_size <= 0
+        ):
+            raise RuntimeError(
+                "Checkpoint gagal disimpan ke direktori persisten: "
+                f"{local_path}"
+            )
+        yield local_path, f"huggingface:{repo_id}/{filename}"
+
+    def prepare_checkpoints(self) -> dict:
+        """Download/resolve both checkpoints without importing runtimes."""
+        prepared = {}
+        for key, path, repo_id, filename in (
+            (
+                "attention_unet",
+                ATTENTION_UNET_PATH,
+                ATTENTION_UNET_REPO_ID,
+                ATTENTION_UNET_FILENAME,
+            ),
+            (
+                "yolo11_seg",
+                YOLO11_MODEL_PATH,
+                YOLO11_REPO_ID,
+                YOLO11_FILENAME,
+            ),
+        ):
+            try:
+                final_path, source = next(
+                    self._model_candidates(path, repo_id, filename)
+                )
+            except StopIteration as error:
+                raise RuntimeError(
+                    f"Checkpoint {key} tidak berhasil disiapkan."
+                ) from error
+            prepared[key] = {
+                "path": str(final_path),
+                "source": source,
+                "size_bytes": final_path.stat().st_size,
+            }
+        return prepared
 
     def get_device(self) -> str:
         if AI_DEVICE != "auto":
@@ -131,8 +217,8 @@ class AIModelManager:
                         )
                         if activation_name != "softmax":
                             raise ValueError(
-                                "Output checkpoint Attention U-Net bukan "
-                                "softmax 4-channel; interpretasi "
+                                "Output checkpoint Attention U-Net "
+                                "bukan softmax 4-channel; interpretasi "
                                 "1-P(background) tidak aman."
                             )
                         self.attention_unet = model
@@ -149,7 +235,7 @@ class AIModelManager:
                         errors.append(
                             f"{source} ({model_path}): {error}"
                         )
-                        break
+                        continue
                 raise RuntimeError(
                     " | ".join(errors)
                     or "Model Attention U-Net gagal dimuat."
@@ -192,7 +278,9 @@ class AIModelManager:
                         ]
                         names = model.names
                         if isinstance(names, dict):
-                            actual = [names[i] for i in sorted(names)]
+                            actual = [
+                                names[i] for i in sorted(names)
+                            ]
                         else:
                             actual = list(names)
                         if actual != expected:
@@ -215,7 +303,7 @@ class AIModelManager:
                         errors.append(
                             f"{source} ({model_path}): {error}"
                         )
-                        break
+                        continue
                 raise RuntimeError(
                     " | ".join(errors)
                     or "Model YOLO11-Seg gagal dimuat."
@@ -241,7 +329,7 @@ class AIModelManager:
     def get_status(self) -> dict:
         return {
             "device": self.get_device(),
-            "source": "project:model-files",
+            "source": AI_MODEL_SOURCE,
             "ready": (
                 self.attention_unet is not None
                 and self.yolo11 is not None

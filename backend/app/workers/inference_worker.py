@@ -1,6 +1,7 @@
 import base64
 import io
 import logging
+import os
 import signal
 import threading
 import time
@@ -42,7 +43,7 @@ HEARTBEAT_INTERVAL_SECONDS = 5
 LEASE_DURATION_SECONDS = 30
 MAX_JOB_ATTEMPTS = 3
 
-SUPPORTED_PROVIDERS = {"modal", "kaggle"}
+SUPPORTED_PROVIDERS = {"freestyle"}
 VALID_JOB_STATUSES = {"queued", "running", "completed", "failed", "cancelled"}
 TERMINAL_JOB_STATUSES = {"completed", "failed", "cancelled"}
 
@@ -52,7 +53,7 @@ STOP_WORKER = False
 ACTIVE_JOB_ID: str | None = None
 
 WORKER_ID = uuid4()
-WORKER_NAME = "inference-worker"
+WORKER_NAME = "freestyle-ai-worker"
 
 WORKER_STATUS_LOCK = threading.Lock()
 ACTIVE_JOB_LOCK = threading.Lock()
@@ -140,7 +141,7 @@ def write_status(
     state: str,
     job_id: str | None = None,
     error: str | None = None,
-    provider: str = "modal",
+    provider: str = "freestyle",
 ):
     """Persist provider-specific worker heartbeat and status."""
 
@@ -173,7 +174,7 @@ def lease_expiration_expression():
 # CLAIM NEXT JOB
 # ============================================================
 
-def claim_next_job(provider: str = "modal") -> UUID | None:
+def claim_next_job(provider: str = "freestyle") -> UUID | None:
     """
     Atomically claim a job assigned to this provider.
 
@@ -709,6 +710,7 @@ def run_single_model(
         payload=payload,
         inference_job_id=job.id,
         model_key=model_name,
+        worker_id=WORKER_ID,
     )
 
     # Persistence can take time. Verify ownership again before
@@ -730,7 +732,7 @@ def run_single_model(
 def process_job(
     job_id: UUID,
     *,
-    provider: str = "modal",
+    provider: str = "freestyle",
 ):
     """Execute a job only when its assigned provider matches."""
 
@@ -1033,6 +1035,7 @@ def process_job(
                     payload=combined_payload,
                     inference_job_id=job.id,
                     model_key="combined",
+                    worker_id=WORKER_ID,
                 )
                 require_job_lease(job_id)
                 combined_id = str(combined_result.id)
@@ -1104,7 +1107,7 @@ def process_job(
 
 def _heartbeat_loop(
     stop_event: threading.Event,
-    provider: str = "modal",
+    provider: str = "freestyle",
 ) -> None:
     """Refresh worker heartbeat and active inference job lease."""
 
@@ -1165,10 +1168,12 @@ def _heartbeat_loop(
 # WORKER LOOP
 # ============================================================
 
-def run_worker(provider: str = "modal"):
+def run_worker(provider: str | None = None):
     global STOP_WORKER
 
-    provider = validate_provider(provider)
+    provider = validate_provider(
+        provider or os.getenv("INFERENCE_WORKER_PROVIDER", "freestyle")
+    )
 
     # Permit a clean restart if run_worker is invoked again in the
     # same Python process (for example, during controlled testing).

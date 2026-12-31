@@ -458,7 +458,7 @@ export default function SegmentationPage() {
   }, [confidence]);
 
   const [inferenceProvider, setInferenceProvider] =
-    useState<InferenceProvider>("kaggle");
+    useState<InferenceProvider>("freestyle");
 
   const [loadingAttention, setLoadingAttention] =
     useState(false);
@@ -2138,11 +2138,10 @@ export default function SegmentationPage() {
                   disabled={isInferenceRunning}
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 disabled:bg-slate-100"
                 >
-                  <option value="modal">Modal — existing fallback worker</option>
-                  <option value="kaggle">Kaggle — automated Notebook worker (GPU → CPU)</option>
+                  <option value="freestyle">Freestyle VM — CPU inference worker</option>
                 </select>
                 <p className="mt-1 text-xs text-slate-500">
-                  Kaggle akan dipicu melalui GitHub Actions dan menjalankan notebook yang sudah terdaftar. GPU dicoba terlebih dahulu; CPU menjadi fallback jika kegagalan kuota GPU terdeteksi. Modal tetap tersedia selama transisi.
+                  Job disimpan di Neon, lalu Vercel meminta Freestyle VM untuk start/resume jika VM sedang paused atau stopped. Worker Freestyle menjalankan model lokal pada CPU.
                 </p>
               </div>
               <div>

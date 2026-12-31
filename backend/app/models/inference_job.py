@@ -1,4 +1,3 @@
-
 import uuid
 from datetime import datetime
 
@@ -38,7 +37,7 @@ class InferenceJob(Base):
             name="ck_inference_jobs_attempt_count",
         ),
         CheckConstraint(
-            "provider IN ('modal', 'kaggle')",
+            "provider IN ('freestyle')",
             name="ck_inference_jobs_provider",
         ),
         Index(
@@ -116,8 +115,8 @@ class InferenceJob(Base):
     # Assigned inference provider
     provider: Mapped[str] = mapped_column(
         String(20),
-        default="modal",
-        server_default="modal",
+        default="freestyle",
+        server_default="freestyle",
         nullable=False,
     )
 

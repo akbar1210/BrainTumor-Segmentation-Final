@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -53,213 +52,103 @@ router = APIRouter(
 
 
 # ============================================================
-# MODAL WORKER DISPATCH
+# FREESTYLE VM DISPATCH
 # ============================================================
 
-def dispatch_modal_worker() -> bool:
+
+def dispatch_freestyle_vm(job_id: UUID) -> bool:
     """
-    Trigger Modal serverless worker through its HTTP endpoint.
-
-    The inference job must already be committed to the database
-    before this function is called.
+    Start or resume the dedicated Freestyle VM after the job is
+    committed to Neon. The worker itself runs under systemd on the VM.
     """
 
-    modal_url = os.getenv(
-        "MODAL_WORKER_URL",
-        "",
-    ).strip()
+    api_key = settings.freestyle_api_key
+    vm_id = settings.freestyle_vm_id
 
-    worker_token = os.getenv(
-        "WORKER_TRIGGER_TOKEN",
-        "",
-    ).strip()
-
-    if not modal_url or not worker_token:
+    if not api_key or not vm_id:
         logger.error(
-            "Modal dispatch configuration is missing."
+            "Freestyle dispatch configuration is missing "
+            "FREESTYLE_API_KEY or FREESTYLE_VM_ID."
         )
         return False
 
-    if not modal_url.startswith("https://"):
-        logger.error(
-            "Modal worker URL must use HTTPS."
-        )
-        return False
+    # VM IDs and slugs are path segments, not arbitrary URLs.
+    from urllib.parse import quote
 
-    request = Request(
-        url=modal_url,
-        data=json.dumps({}).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {worker_token}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
+    vm_path = quote(vm_id, safe="")
+    vm_url = (
+        f"{settings.freestyle_api_base_url}/v5/vms/{vm_path}"
     )
-
-    try:
-        with urlopen(
-            request,
-            timeout=20,
-        ) as response:
-
-            response_body = response.read().decode(
-                "utf-8"
-            )
-
-            result = json.loads(response_body)
-
-            dispatched = (
-                200 <= response.status < 300
-                and isinstance(result, dict)
-                and result.get("success") is True
-                and result.get("dispatched") is True
-            )
-
-            if dispatched:
-                logger.info(
-                    "Modal worker dispatch accepted."
-                )
-            else:
-                logger.error(
-                    "Modal endpoint did not confirm dispatch."
-                )
-
-            return dispatched
-
-    except HTTPError as error:
-        logger.error(
-            "Modal dispatch HTTP error: %s",
-            error.code,
-        )
-        return False
-
-    except (URLError, TimeoutError, OSError, ValueError) as error:
-        logger.error(
-            "Modal dispatch failed: %s",
-            type(error).__name__,
-        )
-        return False
-
-
-# ============================================================
-# GITHUB ACTIONS -> KAGGLE WORKER DISPATCH
-# ============================================================
-
-def dispatch_kaggle_workflow(job_id: UUID) -> bool:
-    """
-    Trigger the GitHub Actions workflow that runs the existing
-    Kaggle inference notebook.
-
-    The inference job must already be committed to Neon.
-    """
-
-    github_token = os.getenv(
-        "GITHUB_ACTIONS_TOKEN",
-        "",
-    ).strip()
-
-    repository = os.getenv(
-        "GITHUB_REPOSITORY",
-        "akbar1210/BrainTumor-Segmentation-Final",
-    ).strip()
-
-    workflow_file = os.getenv(
-        "GITHUB_WORKFLOW_FILE",
-        "kaggle-inference.yml",
-    ).strip()
-
-    workflow_ref = os.getenv(
-        "GITHUB_WORKFLOW_REF",
-        "deployment-prep",
-    ).strip()
-
-    if not github_token:
-        logger.error(
-            "Kaggle dispatch configuration is missing "
-            "GITHUB_ACTIONS_TOKEN."
-        )
-        return False
-
-    if (
-        not repository
-        or "/" not in repository
-        or not workflow_file
-        or not workflow_ref
-    ):
-        logger.error(
-            "Kaggle GitHub Actions dispatch configuration is invalid."
-        )
-        return False
-
-    # Keep the repository identifier and workflow path within the
-    # GitHub API path.
-    if any(
-        part in repository
-        for part in ("..", "\\", "?", "#")
-    ):
-        logger.error(
-            "GITHUB_REPOSITORY contains an invalid path."
-        )
-        return False
-
-    if any(
-        part in workflow_file
-        for part in ("..", "\\", "?", "#")
-    ):
-        logger.error(
-            "GITHUB_WORKFLOW_FILE contains an invalid path."
-        )
-        return False
-
-    dispatch_url = (
-        "https://api.github.com/repos/"
-        f"{repository}/actions/workflows/"
-        f"{workflow_file}/dispatches"
-    )
-
-    payload = {
-        "ref": workflow_ref,
-        "inputs": {
-            "reason": f"inference job {job_id}",
-        },
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+        "User-Agent": "BrainTumor-Segmentation-Final",
     }
 
-    request = Request(
-        url=dispatch_url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {github_token}",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "Content-Type": "application/json",
-            "User-Agent": "BrainTumor-Segmentation-Final",
-        },
-        method="POST",
-    )
-
     try:
-        with urlopen(request, timeout=20) as response:
-            dispatched = 200 <= response.status < 300
+        get_request = Request(vm_url, headers=headers, method="GET")
+        with urlopen(get_request, timeout=4) as response:
+            vm_data = json.loads(response.read().decode("utf-8"))
 
-            if dispatched:
-                logger.info(
-                    "GitHub Actions accepted Kaggle dispatch "
-                    "for inference job %s.",
-                    job_id,
+        if not isinstance(vm_data, dict):
+            logger.error("Freestyle returned an invalid VM response.")
+            return False
+
+        state = str(vm_data.get("state", "")).strip().lower()
+
+        if state in {"running", "starting"}:
+            logger.info(
+                "Freestyle VM is already %s; inference job %s is queued.",
+                state,
+                job_id,
+            )
+            return True
+
+        if state not in {"paused", "stopped"}:
+            logger.warning(
+                "Freestyle VM cannot be started from state=%r "
+                "for job %s.",
+                state,
+                job_id,
+            )
+            return False
+
+        start_request = Request(
+            url=f"{vm_url}/start",
+            data=b"{}",
+            headers={
+                **headers,
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+
+        with urlopen(start_request, timeout=5) as response:
+            if not 200 <= response.status < 300:
+                logger.error(
+                    "Freestyle start request returned HTTP %s.",
+                    response.status,
                 )
+                return False
 
-            return dispatched
+        logger.info(
+            "Freestyle VM start/resume accepted for inference job %s.",
+            job_id,
+        )
+        return True
 
     except HTTPError as error:
         logger.error(
-            "GitHub workflow dispatch HTTP error: %s",
+            "Freestyle VM API returned HTTP %s for job %s.",
             error.code,
+            job_id,
         )
         return False
 
     except (URLError, TimeoutError, OSError, ValueError) as error:
         logger.error(
-            "GitHub workflow dispatch failed: %s",
+            "Freestyle VM dispatch failed for job %s: %s",
+            job_id,
             type(error).__name__,
         )
         return False
@@ -487,16 +376,32 @@ def inference_health(
                 else "in_process"
             ),
             "model_status_scope": "api_process",
-            "worker_status_scope": "local_container_only",
+            "worker_status_scope": "database_global",
             "queued_inference_supported": True,
             "models": models,
+            # These flags describe models loaded inside the API process.
+            # In production, model execution belongs to the Freestyle VM.
             "api_models_ready": (
                 attention_loaded and yolo_loaded
             ),
             "worker": worker,
-            "worker_ready": worker.get("online", False),
+            "worker_ready": (
+                worker.get("online", False)
+                and worker.get("provider") == "freestyle"
+                and worker.get("state") in {"starting", "idle", "running"}
+            ),
+            # Production readiness is based on a fresh, non-error
+            # Freestyle heartbeat, never on model objects inside Vercel.
             "ready": (
-                attention_loaded and yolo_loaded
+                (
+                    worker.get("online", False)
+                    and worker.get("provider") == "freestyle"
+                    and worker.get("state") in {
+                        "starting", "idle", "running"
+                    }
+                )
+                if settings.environment == "production"
+                else attention_loaded and yolo_loaded
             ),
         }
 
@@ -739,62 +644,38 @@ def create_inference_job(
         raise
 
     # --------------------------------------------------------
-    # 5. Dispatch according to the selected provider.
-    # The database commit above must complete before either
-    # provider is triggered.
+    # 5. Wake the Freestyle VM after the job is committed.
+    # A successful dispatch means the VM API accepted the
+    # start/resume request; it does not mean inference completed.
     # --------------------------------------------------------
 
-    if job.provider == "modal":
-        dispatched = dispatch_modal_worker()
-
-        if dispatched:
-            message = (
-                "Inference job dibuat dan dispatch Modal "
-                "diterima. Ini belum berarti inferensi sudah "
-                "selesai."
-            )
-            dispatch_status = "dispatched"
-        else:
-            message = (
-                "Inference job tersimpan, tetapi dispatch "
-                "Modal gagal. Job tetap queued dan perlu "
-                "dicoba kembali."
-            )
-            dispatch_status = "pending"
-            logger.warning(
-                "Inference job %s remains queued; "
-                "Modal dispatch failed.",
-                job.id,
-            )
-
-    elif job.provider == "kaggle":
-        dispatched = dispatch_kaggle_workflow(job.id)
-
-        if dispatched:
-            message = (
-                "Inference job tersimpan dan trigger GitHub Actions "
-                "diterima untuk menjalankan Kaggle worker. "
-                "Ini belum berarti inferensi sudah selesai."
-            )
-            dispatch_status = "dispatched_to_github_actions"
-        else:
-            message = (
-                "Inference job tersimpan, tetapi trigger GitHub Actions "
-                "belum berhasil. Job tetap queued di Neon dan perlu "
-                "dicoba kembali setelah konfigurasi GitHub diperiksa."
-            )
-            dispatch_status = "pending_github_actions"
-
-            logger.warning(
-                "Inference job %s remains queued; "
-                "GitHub Actions dispatch failed.",
-                job.id,
-            )
-
-    else:
+    if job.provider != "freestyle":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Inference provider tidak valid.",
+        )
+
+    dispatched = dispatch_freestyle_vm(job.id)
+
+    if dispatched:
+        message = (
+            "Inference job tersimpan. Freestyle VM sudah aktif "
+            "atau permintaan start/resume diterima. "
+            "Ini belum berarti inferensi sudah selesai."
+        )
+        dispatch_status = "freestyle_vm_ready_or_starting"
+    else:
+        message = (
+            "Inference job tersimpan di Neon, tetapi Freestyle VM "
+            "belum berhasil dibangunkan. Job tetap queued dan "
+            "perlu dicoba kembali setelah konfigurasi VM diperiksa."
+        )
+        dispatch_status = "pending_freestyle_vm"
+
+        logger.warning(
+            "Inference job %s remains queued; "
+            "Freestyle VM dispatch failed.",
+            job.id,
         )
 
     return {

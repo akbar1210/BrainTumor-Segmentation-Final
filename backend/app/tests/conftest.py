@@ -1,4 +1,3 @@
-
 import uuid
 from types import SimpleNamespace
 
@@ -8,6 +7,7 @@ from PIL import Image
 
 from app.main import app
 from app.api.dependencies import get_current_user
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.mri_image import MRIImage
 from app.models.patient import Patient
@@ -118,6 +118,50 @@ def fake_db(test_mri_image, test_patient):
 
 @pytest.fixture
 def client(test_user, fake_db):
+    """
+    Client umum untuk pengujian API.
+
+    Tidak mengubah environment aplikasi.
+    """
+
+    def override_get_current_user():
+        return test_user
+
+    def override_get_db():
+        return fake_db
+
+    app.dependency_overrides[get_current_user] = (
+        override_get_current_user
+    )
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(
+            app,
+            client=("127.0.0.1", 50000),
+        ) as test_client:
+            yield test_client
+
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def ai_client(test_user, fake_db, monkeypatch):
+    """
+    Client khusus pengujian AI.
+
+    Menggunakan environment testing agar endpoint inference
+    sinkron dapat diuji tanpa mengubah proteksi production.
+    """
+
+    monkeypatch.setattr(
+        settings,
+        "environment",
+        "testing",
+    )
+
     def override_get_current_user():
         return test_user
 
@@ -143,10 +187,15 @@ def client(test_user, fake_db):
 
 @pytest.fixture
 def unauthenticated_client(fake_db):
+    """
+    Client untuk pengujian endpoint tanpa autentikasi.
+    """
+
     def override_get_db():
         return fake_db
 
     app.dependency_overrides[get_db] = override_get_db
+
     app.dependency_overrides.pop(
         get_current_user,
         None,

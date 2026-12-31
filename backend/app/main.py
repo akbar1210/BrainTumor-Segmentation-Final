@@ -1,4 +1,3 @@
-
 import logging
 import os
 import threading
@@ -163,7 +162,14 @@ async def lifespan(app: FastAPI):
         "on",
     }
 
-    if settings.environment == "testing":
+    # Production API is deployed on Vercel. The dedicated Freestyle VM
+    # starts the worker directly through systemd, never as an API thread.
+    if settings.environment in {"production", "testing"}:
+        if worker_enabled and settings.environment == "production":
+            logger.warning(
+                "INFERENCE_WORKER_ENABLED=true ignored in production API; "
+                "the worker must run only on the Freestyle VM."
+            )
         worker_enabled = False
 
     if worker_enabled:

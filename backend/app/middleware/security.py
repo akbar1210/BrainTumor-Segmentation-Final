@@ -1,4 +1,3 @@
-
 import ipaddress
 
 from collections import defaultdict, deque
@@ -92,54 +91,54 @@ def normalize_ip_address(value: str | None) -> str | None:
 
 
 def get_client_identifier(request: Request) -> str | None:
+    """Return a validated client IP from the configured platform source.
+
+    Vercel documents x-vercel-forwarded-for as the public client IP and
+    x-vercel-id as a Vercel request marker. This mode is intended for a
+    request that reaches the Vercel deployment directly (the Cloudflare
+    Pages frontend calls the Vercel API from the browser). It does not trust
+    CF-Connecting-IP because Pages hosting alone is not an API reverse proxy.
+
+    Forwarded headers are never used in local mode. A missing or malformed
+    platform header fails closed for endpoints protected by IP rate limits.
     """
-    Determine client IP according to explicit deployment mode.
-
-    local:
-        Use direct connection address.
-
-    render:
-        Use CF-Connecting-IP.
-
-    railway:
-        Use X-Real-IP.
-
-    northflank:
-        Use X-Envoy-External-Address.
-
-    No fallback to X-Forwarded-For is permitted.
-    """
-
-    source = getattr(
-        settings,
-        "client_ip_source",
-        "local",
+    source = (
+        str(getattr(settings, "client_ip_source", "local"))
+        .strip()
+        .lower()
     )
-
-    source = str(source).strip().lower()
 
     if source == "local":
         if request.client:
-            return normalize_ip_address(
-                request.client.host
+            return (
+                normalize_ip_address(request.client.host)
+                or "unknown"
             )
-
         return "unknown"
+
+    if source == "vercel":
+        if not bool(
+            getattr(settings, "trusted_proxy_headers", False)
+        ):
+            return None
+        # x-vercel-id is a platform-added marker. Do not accept a
+        # forwarded address alone when the deployment is configured for
+        # Vercel mode.
+        if not request.headers.get("x-vercel-id"):
+            return None
+        return normalize_ip_address(
+            request.headers.get("x-vercel-forwarded-for")
+        )
 
     header_by_source = {
         "render": "cf-connecting-ip",
         "railway": "x-real-ip",
         "northflank": "x-envoy-external-address",
     }
-
     header_name = header_by_source.get(source)
-
     if not header_name:
         return None
-
-    header_value = request.headers.get(header_name)
-
-    return normalize_ip_address(header_value)
+    return normalize_ip_address(request.headers.get(header_name))
 
 
 def get_rate_limit(path: str) -> tuple[int, int] | None:

@@ -9,7 +9,7 @@ from app.api.routes import ai_inference as ai_routes
 @pytest.mark.api
 @pytest.mark.ai
 def test_ai_inference_health(
-    client,
+    ai_client,
     monkeypatch,
 ):
     def fake_get_status():
@@ -35,7 +35,7 @@ def test_ai_inference_health(
         fake_get_status,
     )
 
-    response = client.get(
+    response = ai_client.get(
         "/api/ai/inference/health"
     )
 
@@ -64,11 +64,11 @@ def test_ai_inference_requires_authentication(
 @pytest.mark.api
 @pytest.mark.ai
 def test_inference_image_not_found(
-    client,
+    ai_client,
 ):
     missing_id = uuid.uuid4()
 
-    response = client.post(
+    response = ai_client.post(
         f"/api/ai/inference/attention-unet/{missing_id}"
     )
 
@@ -79,7 +79,7 @@ def test_inference_image_not_found(
 @pytest.mark.api
 @pytest.mark.ai
 def test_inference_file_not_found(
-    client,
+    ai_client,
     test_mri_image,
     monkeypatch,
 ):
@@ -89,7 +89,7 @@ def test_inference_file_not_found(
         lambda file_path: False,
     )
 
-    response = client.post(
+    response = ai_client.post(
         f"/api/ai/inference/attention-unet/{test_mri_image.id}"
     )
 
@@ -103,7 +103,7 @@ def test_inference_file_not_found(
 @pytest.mark.api
 @pytest.mark.ai
 def test_inference_model_runtime_error(
-    client,
+    ai_client,
     test_mri_image,
     monkeypatch,
 ):
@@ -128,7 +128,7 @@ def test_inference_model_runtime_error(
         fake_run_inference,
     )
 
-    response = client.post(
+    response = ai_client.post(
         f"/api/ai/inference/attention-unet/{test_mri_image.id}"
     )
 
@@ -142,7 +142,7 @@ def test_inference_model_runtime_error(
 @pytest.mark.api
 @pytest.mark.ai
 def test_model_comparison_endpoint(
-    client,
+    ai_client,
     test_mri_image,
     monkeypatch,
 ):
@@ -183,7 +183,7 @@ def test_model_comparison_endpoint(
         fake_run_compare,
     )
 
-    response = client.post(
+    response = ai_client.post(
         f"/api/ai/inference/compare/{test_mri_image.id}",
         params={"confidence": 0.35},
     )

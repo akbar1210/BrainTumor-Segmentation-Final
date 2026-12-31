@@ -7,7 +7,7 @@ from app.api.routes import ai_inference as ai_routes
 @pytest.mark.api
 @pytest.mark.ai
 def test_attention_unet_endpoint(
-    client,
+    ai_client,
     test_mri_image,
     monkeypatch,
 ):
@@ -43,7 +43,7 @@ def test_attention_unet_endpoint(
         fake_run_inference,
     )
 
-    response = client.post(
+    response = ai_client.post(
         f"/api/ai/inference/attention-unet/{test_mri_image.id}"
     )
 
@@ -65,7 +65,7 @@ def test_attention_unet_endpoint(
 @pytest.mark.api
 @pytest.mark.ai
 def test_yolo11_endpoint(
-    client,
+    ai_client,
     test_mri_image,
     monkeypatch,
 ):
@@ -101,7 +101,7 @@ def test_yolo11_endpoint(
         fake_run_inference,
     )
 
-    response = client.post(
+    response = ai_client.post(
         f"/api/ai/inference/yolo11/{test_mri_image.id}",
         params={"confidence": 0.4},
     )
@@ -124,7 +124,7 @@ def test_yolo11_endpoint(
 @pytest.mark.api
 @pytest.mark.ai
 def test_yolo11_default_confidence(
-    client,
+    ai_client,
     test_mri_image,
     monkeypatch,
 ):
@@ -156,7 +156,7 @@ def test_yolo11_default_confidence(
         fake_run_inference,
     )
 
-    response = client.post(
+    response = ai_client.post(
         f"/api/ai/inference/yolo11/{test_mri_image.id}"
     )
 

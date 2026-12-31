@@ -79,7 +79,6 @@ def run_yolo11(
 
     height, width = rgb_image.shape[:2]
     started = time.perf_counter()
-    # Kaggle v11.1 obtains candidate masks with a low floor, then applies
     # the user-controlled confidence threshold after inference. This
     # avoids Ultralytics pre-filtering candidates before the app
     # threshold is applied.
@@ -155,7 +154,6 @@ def run_yolo11(
         )
         order = np.argsort(-priority_scores, kind="stable")
         for source_index in order:
-            # The slider is a post-inference filter, matching Kaggle's
             # low-confidence candidate collection followed by class filtering.
             if float(confidences[source_index]) < confidence:
                 continue
