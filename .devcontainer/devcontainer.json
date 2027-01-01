@@ -1,0 +1,20 @@
+{
+  "name": "Brain Tumor Segmentation AI Worker",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    }
+  },
+  "workspaceFolder": "/workspaces/BrainTumor-Segmentation-Final",
+  "postCreateCommand": "bash .devcontainer/setup_codespaces_worker.sh",
+  "postStartCommand": "bash .devcontainer/start_codespaces_worker.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance"
+      ]
+    }
+  }
+}

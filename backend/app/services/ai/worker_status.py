@@ -10,7 +10,7 @@ from app.models.worker_instance import WorkerInstance
 
 
 DEFAULT_STALE_AFTER_SECONDS = 20
-SUPPORTED_PROVIDERS = {"freestyle"}
+SUPPORTED_PROVIDERS = {"codespaces"}
 
 
 def _utc_now() -> datetime:
@@ -44,7 +44,7 @@ def _validate_provider(provider: str) -> str:
 def write_worker_status(
     *,
     state: str,
-    provider: str = "freestyle",
+    provider: str = "codespaces",
     job_id: str | UUID | None = None,
     error: str | None = None,
     models: dict | None = None,
@@ -181,15 +181,15 @@ def read_worker_status(
         active_workers = [
             worker
             for worker in worker_data
-            if worker["online"] and worker["provider"] == "freestyle"
+            if worker["online"] and worker["provider"] == "codespaces"
         ]
 
         latest = active_workers[0] if active_workers else None
 
-        freestyle_workers = [
+        codespaces_workers = [
             worker
             for worker in active_workers
-            if worker["provider"] == "freestyle"
+            if worker["provider"] == "codespaces"
         ]
 
         return {
@@ -213,10 +213,10 @@ def read_worker_status(
             "workers": worker_data,
             "worker_count": len(active_workers),
             "providers": {
-                "freestyle": {
-                    "online": bool(freestyle_workers),
-                    "worker_count": len(freestyle_workers),
-                    "workers": freestyle_workers,
+                "codespaces": {
+                    "online": bool(codespaces_workers),
+                    "worker_count": len(codespaces_workers),
+                    "workers": codespaces_workers,
                 },
             },
             "message": (
@@ -242,7 +242,7 @@ def read_worker_status(
             "workers": [],
             "worker_count": 0,
             "providers": {
-                "freestyle": {
+                "codespaces": {
                     "online": False,
                     "worker_count": 0,
                     "workers": [],

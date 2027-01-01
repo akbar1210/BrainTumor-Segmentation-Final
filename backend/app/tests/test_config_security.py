@@ -159,10 +159,3 @@ def test_vercel_ip_source_accepts_trusted_proxy_headers():
 
     assert settings.client_ip_source == "vercel"
     assert settings.trusted_proxy_headers is True
-
-
-def test_freestyle_api_base_url_must_be_https_origin():
-    with pytest.raises(ValidationError):
-        make_settings(
-            freestyle_api_base_url="http://api.freestyle.sh"
-        )

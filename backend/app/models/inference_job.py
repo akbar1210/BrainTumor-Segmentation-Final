@@ -37,7 +37,7 @@ class InferenceJob(Base):
             name="ck_inference_jobs_attempt_count",
         ),
         CheckConstraint(
-            "provider IN ('freestyle')",
+            "provider IN ('freestyle', 'codespaces')",
             name="ck_inference_jobs_provider",
         ),
         Index(
@@ -115,8 +115,8 @@ class InferenceJob(Base):
     # Assigned inference provider
     provider: Mapped[str] = mapped_column(
         String(20),
-        default="freestyle",
-        server_default="freestyle",
+        default="codespaces",
+        server_default="codespaces",
         nullable=False,
     )
 

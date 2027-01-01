@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 # INFERENCE PROVIDER CONFIGURATION
 # ============================================================
 
-InferenceProvider = Literal["freestyle"]
+InferenceProvider = Literal["codespaces"]
 
 
 # ============================================================
@@ -33,8 +33,8 @@ class InferenceJobCreate(BaseModel):
 
     requested_model: RequestedModel
 
-    # Dedicated inference worker on Freestyle VM.
-    provider: InferenceProvider = "freestyle"
+    # Dedicated inference worker running in GitHub Codespaces.
+    provider: InferenceProvider = "codespaces"
 
     confidence: float = Field(
         default=0.25,

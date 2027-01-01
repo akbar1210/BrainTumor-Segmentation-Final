@@ -1,8 +1,4 @@
-import json
-import logging
 
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 from uuid import UUID
 
 from fastapi import (
@@ -43,115 +39,11 @@ from app.services.ai_inference_service import (
 )
 
 
-logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/ai/inference",
     tags=["AI Inference"],
 )
-
-
-# ============================================================
-# FREESTYLE VM DISPATCH
-# ============================================================
-
-
-def dispatch_freestyle_vm(job_id: UUID) -> bool:
-    """
-    Start or resume the dedicated Freestyle VM after the job is
-    committed to Neon. The worker itself runs under systemd on the VM.
-    """
-
-    api_key = settings.freestyle_api_key
-    vm_id = settings.freestyle_vm_id
-
-    if not api_key or not vm_id:
-        logger.error(
-            "Freestyle dispatch configuration is missing "
-            "FREESTYLE_API_KEY or FREESTYLE_VM_ID."
-        )
-        return False
-
-    # VM IDs and slugs are path segments, not arbitrary URLs.
-    from urllib.parse import quote
-
-    vm_path = quote(vm_id, safe="")
-    vm_url = (
-        f"{settings.freestyle_api_base_url}/v5/vms/{vm_path}"
-    )
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Accept": "application/json",
-        "User-Agent": "BrainTumor-Segmentation-Final",
-    }
-
-    try:
-        get_request = Request(vm_url, headers=headers, method="GET")
-        with urlopen(get_request, timeout=4) as response:
-            vm_data = json.loads(response.read().decode("utf-8"))
-
-        if not isinstance(vm_data, dict):
-            logger.error("Freestyle returned an invalid VM response.")
-            return False
-
-        state = str(vm_data.get("state", "")).strip().lower()
-
-        if state in {"running", "starting"}:
-            logger.info(
-                "Freestyle VM is already %s; inference job %s is queued.",
-                state,
-                job_id,
-            )
-            return True
-
-        if state not in {"paused", "stopped"}:
-            logger.warning(
-                "Freestyle VM cannot be started from state=%r "
-                "for job %s.",
-                state,
-                job_id,
-            )
-            return False
-
-        start_request = Request(
-            url=f"{vm_url}/start",
-            data=b"{}",
-            headers={
-                **headers,
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-
-        with urlopen(start_request, timeout=5) as response:
-            if not 200 <= response.status < 300:
-                logger.error(
-                    "Freestyle start request returned HTTP %s.",
-                    response.status,
-                )
-                return False
-
-        logger.info(
-            "Freestyle VM start/resume accepted for inference job %s.",
-            job_id,
-        )
-        return True
-
-    except HTTPError as error:
-        logger.error(
-            "Freestyle VM API returned HTTP %s for job %s.",
-            error.code,
-            job_id,
-        )
-        return False
-
-    except (URLError, TimeoutError, OSError, ValueError) as error:
-        logger.error(
-            "Freestyle VM dispatch failed for job %s: %s",
-            job_id,
-            type(error).__name__,
-        )
-        return False
 
 
 # ============================================================
@@ -380,22 +272,22 @@ def inference_health(
             "queued_inference_supported": True,
             "models": models,
             # These flags describe models loaded inside the API process.
-            # In production, model execution belongs to the Freestyle VM.
+            # In production, model execution belongs to the Codespaces worker.
             "api_models_ready": (
                 attention_loaded and yolo_loaded
             ),
             "worker": worker,
             "worker_ready": (
                 worker.get("online", False)
-                and worker.get("provider") == "freestyle"
+                and worker.get("provider") == "codespaces"
                 and worker.get("state") in {"starting", "idle", "running"}
             ),
             # Production readiness is based on a fresh, non-error
-            # Freestyle heartbeat, never on model objects inside Vercel.
+            # Codespaces worker heartbeat, never on model objects inside Vercel.
             "ready": (
                 (
                     worker.get("online", False)
-                    and worker.get("provider") == "freestyle"
+                    and worker.get("provider") == "codespaces"
                     and worker.get("state") in {
                         "starting", "idle", "running"
                     }
@@ -644,47 +536,20 @@ def create_inference_job(
         raise
 
     # --------------------------------------------------------
-    # 5. Wake the Freestyle VM after the job is committed.
-    # A successful dispatch means the VM API accepted the
-    # start/resume request; it does not mean inference completed.
+    # 5. Job is queued in Neon for the Codespaces worker.
+    # The worker polls the queue while the Codespace is active.
     # --------------------------------------------------------
-
-    if job.provider != "freestyle":
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Inference provider tidak valid.",
-        )
-
-    dispatched = dispatch_freestyle_vm(job.id)
-
-    if dispatched:
-        message = (
-            "Inference job tersimpan. Freestyle VM sudah aktif "
-            "atau permintaan start/resume diterima. "
-            "Ini belum berarti inferensi sudah selesai."
-        )
-        dispatch_status = "freestyle_vm_ready_or_starting"
-    else:
-        message = (
-            "Inference job tersimpan di Neon, tetapi Freestyle VM "
-            "belum berhasil dibangunkan. Job tetap queued dan "
-            "perlu dicoba kembali setelah konfigurasi VM diperiksa."
-        )
-        dispatch_status = "pending_freestyle_vm"
-
-        logger.warning(
-            "Inference job %s remains queued; "
-            "Freestyle VM dispatch failed.",
-            job.id,
-        )
 
     return {
         "success": True,
-        "message": message,
-        "dispatch_status": dispatch_status,
+        "message": (
+            "Inference job tersimpan di Neon dan menunggu "
+            "Codespaces worker mengambil antrean. Pastikan "
+            "Codespace dan proses worker sedang aktif."
+        ),
+        "dispatch_status": "queued_for_codespaces_worker",
         "job": build_job_response(job),
     }
-
 
 # ============================================================
 # GET JOB STATUS

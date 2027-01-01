@@ -22,7 +22,7 @@ class WorkerInstance(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "provider IN ('freestyle')",
+            "provider IN ('freestyle', 'codespaces')",
             name="ck_worker_instances_provider",
         ),
         Index(
@@ -46,8 +46,8 @@ class WorkerInstance(Base):
 
     provider: Mapped[str] = mapped_column(
         String(20),
-        default="freestyle",
-        server_default="freestyle",
+        default="codespaces",
+        server_default="codespaces",
         nullable=False,
     )
 

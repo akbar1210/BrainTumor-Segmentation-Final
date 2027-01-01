@@ -97,11 +97,6 @@ class Settings(BaseSettings):
     # forwarding headers are injected/overwritten by that platform.
     trusted_proxy_headers: bool = False
 
-    # Freestyle control-plane credentials are used by the Vercel API only.
-    # Empty values are allowed for local development; dispatch fails closed.
-    freestyle_api_key: str = ""
-    freestyle_vm_id: str = ""
-    freestyle_api_base_url: str = "https://api.freestyle.sh"
 
     # Admin bootstrap
     admin_bootstrap_enabled: bool = False
@@ -232,31 +227,6 @@ class Settings(BaseSettings):
             )
 
         return value
-
-    @field_validator("freestyle_api_base_url")
-    @classmethod
-    def validate_freestyle_api_base_url(cls, value: str) -> str:
-        value = value.strip().rstrip("/")
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme != "https"
-            or not parsed.netloc
-            or parsed.path
-            or parsed.query
-            or parsed.fragment
-            or parsed.username
-            or parsed.password
-        ):
-            raise ValueError(
-                "FREESTYLE_API_BASE_URL harus berupa "
-                "HTTPS origin yang valid."
-            )
-        return value
-
-    @field_validator("freestyle_api_key", "freestyle_vm_id")
-    @classmethod
-    def normalize_freestyle_values(cls, value: str) -> str:
-        return value.strip()
 
     @field_validator("jwt_algorithm")
     @classmethod

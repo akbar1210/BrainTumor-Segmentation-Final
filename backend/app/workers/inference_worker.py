@@ -43,7 +43,7 @@ HEARTBEAT_INTERVAL_SECONDS = 5
 LEASE_DURATION_SECONDS = 30
 MAX_JOB_ATTEMPTS = 3
 
-SUPPORTED_PROVIDERS = {"freestyle"}
+SUPPORTED_PROVIDERS = {"codespaces"}
 VALID_JOB_STATUSES = {"queued", "running", "completed", "failed", "cancelled"}
 TERMINAL_JOB_STATUSES = {"completed", "failed", "cancelled"}
 
@@ -53,7 +53,7 @@ STOP_WORKER = False
 ACTIVE_JOB_ID: str | None = None
 
 WORKER_ID = uuid4()
-WORKER_NAME = "freestyle-ai-worker"
+WORKER_NAME = "codespaces-ai-worker"
 
 WORKER_STATUS_LOCK = threading.Lock()
 ACTIVE_JOB_LOCK = threading.Lock()
@@ -141,9 +141,9 @@ def write_status(
     state: str,
     job_id: str | None = None,
     error: str | None = None,
-    provider: str = "freestyle",
+    provider: str = "codespaces",
 ):
-    """Persist provider-specific worker heartbeat and status."""
+    """Persist worker heartbeat and current AI model status."""
 
     validated_provider = validate_provider(provider)
 
@@ -152,6 +152,7 @@ def write_status(
             state=state,
             job_id=job_id,
             error=error,
+            models=ai_model_manager.get_status(),
             worker_id=WORKER_ID,
             worker_name=WORKER_NAME,
             provider=validated_provider,
@@ -174,7 +175,7 @@ def lease_expiration_expression():
 # CLAIM NEXT JOB
 # ============================================================
 
-def claim_next_job(provider: str = "freestyle") -> UUID | None:
+def claim_next_job(provider: str = "codespaces") -> UUID | None:
     """
     Atomically claim a job assigned to this provider.
 
@@ -732,7 +733,7 @@ def run_single_model(
 def process_job(
     job_id: UUID,
     *,
-    provider: str = "freestyle",
+    provider: str = "codespaces",
 ):
     """Execute a job only when its assigned provider matches."""
 
@@ -1107,7 +1108,7 @@ def process_job(
 
 def _heartbeat_loop(
     stop_event: threading.Event,
-    provider: str = "freestyle",
+    provider: str = "codespaces",
 ) -> None:
     """Refresh worker heartbeat and active inference job lease."""
 
@@ -1172,7 +1173,7 @@ def run_worker(provider: str | None = None):
     global STOP_WORKER
 
     provider = validate_provider(
-        provider or os.getenv("INFERENCE_WORKER_PROVIDER", "freestyle")
+        provider or os.getenv("INFERENCE_WORKER_PROVIDER", "codespaces")
     )
 
     # Permit a clean restart if run_worker is invoked again in the

@@ -33,11 +33,11 @@ class FakeSession:
         self.closed = True
 
 
-def test_validate_provider_accepts_freestyle():
-    assert worker.validate_provider("freestyle") == "freestyle"
+def test_validate_provider_accepts_codespaces():
+    assert worker.validate_provider("codespaces") == "codespaces"
 
 
-@pytest.mark.parametrize("provider", ["modal", "kaggle", "", "unknown"])
+@pytest.mark.parametrize("provider", ["freestyle", "modal", "kaggle", "", "unknown"])
 def test_validate_provider_rejects_unsupported_provider(provider):
     with pytest.raises(ValueError):
         worker.validate_provider(provider)
@@ -78,7 +78,7 @@ def test_claim_next_job_assigns_worker_and_lease(monkeypatch):
     assert job.lease_expires_at is not None
     assert job.attempt_count == 1
     assert job.progress == 1
-    assert job.stage == "Preparing inference (freestyle)"
+    assert job.stage == "Preparing inference (codespaces)"
     assert job.completed_at is None
     assert job.error_message is None
     assert db.commits == 1
@@ -203,7 +203,7 @@ def test_process_job_rejects_provider_mismatch(monkeypatch):
     job_id = uuid4()
     job = SimpleNamespace(
         id=job_id,
-        provider="modal",
+        provider="freestyle",
         status="running",
         worker_id=worker.WORKER_ID,
     )
@@ -221,7 +221,7 @@ def test_process_job_rejects_provider_mismatch(monkeypatch):
         unexpected_lease_check,
     )
 
-    worker.process_job(job_id, provider="freestyle")
+    worker.process_job(job_id, provider="codespaces")
 
     assert db.closed
 
