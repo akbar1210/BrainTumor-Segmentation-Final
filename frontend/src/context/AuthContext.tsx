@@ -82,6 +82,13 @@ export function AuthProvider({
       try {
         const currentUser = await authApi.me();
         setUser(currentUser);
+
+        void authApi.recoverWorker().catch((error: unknown) => {
+          console.warn(
+            "Codespaces worker recovery request failed:",
+            error,
+          );
+        });
       } catch (error) {
         localStorage.removeItem("access_token");
         setUser(null);
@@ -124,6 +131,13 @@ export function AuthProvider({
 
         if (mounted) {
           setUser(currentUser);
+
+          void authApi.recoverWorker().catch((error: unknown) => {
+            console.warn(
+              "Codespaces worker recovery request failed:",
+              error,
+            );
+          });
         }
       } catch {
         localStorage.removeItem("access_token");

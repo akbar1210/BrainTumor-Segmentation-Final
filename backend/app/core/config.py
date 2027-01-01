@@ -104,6 +104,11 @@ class Settings(BaseSettings):
     admin_initial_full_name: str = ""
     admin_initial_password: str = ""
 
+    # GitHub Codespaces lifecycle API (backend only)
+    github_codespaces_token: str = ""
+    github_codespace_name: str = ""
+    github_api_version: str = "2026-03-10"
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
@@ -324,6 +329,37 @@ class Settings(BaseSettings):
                 )
 
         return ",".join(origins)
+
+    @field_validator("github_codespaces_token")
+    @classmethod
+    def normalize_github_codespaces_token(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("github_codespace_name")
+    @classmethod
+    def validate_github_codespace_name(cls, value: str) -> str:
+        value = value.strip()
+        if value and (
+            "/" in value
+            or "\\" in value
+            or any(char.isspace() for char in value)
+        ):
+            raise ValueError("GITHUB_CODESPACE_NAME tidak valid.")
+        return value
+
+    @field_validator("github_api_version")
+    @classmethod
+    def validate_github_api_version(cls, value: str) -> str:
+        value = value.strip()
+        if (
+            len(value) != 10
+            or value[4] != "-"
+            or value[7] != "-"
+        ):
+            raise ValueError(
+                "GITHUB_API_VERSION harus berformat YYYY-MM-DD."
+            )
+        return value
 
     @field_validator("admin_initial_email")
     @classmethod

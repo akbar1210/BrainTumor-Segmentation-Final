@@ -8,7 +8,7 @@
   },
   "workspaceFolder": "/workspaces/BrainTumor-Segmentation-Final",
   "postCreateCommand": "bash .devcontainer/setup_codespaces_worker.sh",
-  "postStartCommand": "bash .devcontainer/start_codespaces_worker.sh",
+  "postStartCommand": "bash .devcontainer/start_codespaces_worker.sh && (nohup bash .devcontainer/codespaces_worker_watchdog.sh >> backend/.worker-logs/codespaces-watchdog.log 2>&1 < /dev/null &)",
   "customizations": {
     "vscode": {
       "extensions": [

@@ -83,6 +83,16 @@ export const authApi = {
     return response.data;
   },
 
+  // Best-effort recovery. Failure must not invalidate authentication.
+  recoverWorker: async (): Promise<unknown> => {
+    const response = await apiClient.post(
+      "/ai/inference/worker-recovery",
+      {},
+      { timeout: 15000 },
+    );
+    return response.data;
+  },
+
   // Revoke the current access token on the backend. The caller should
   // clear local authentication state even if this request fails.
   logout: async (token: string): Promise<{ message: string }> => {

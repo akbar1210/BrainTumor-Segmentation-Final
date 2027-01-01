@@ -622,6 +622,23 @@ def list_inference_jobs(
 # INFERENCE WORKER STATUS
 # ============================================================
 
+@router.post("/worker-recovery")
+def request_inference_worker_recovery(
+    current_user: User = Depends(get_current_user),
+):
+    """Best-effort recovery of the configured Codespace."""
+    from app.services.github_codespaces import recover_codespace
+    from app.services.ai.worker_status import read_worker_status
+
+    recovery = recover_codespace()
+
+    return {
+        "success": recovery.get("status") != "error",
+        "recovery": recovery,
+        "worker": read_worker_status(),
+    }
+
+
 @router.get("/worker-status")
 def get_inference_worker_status(
     current_user: User = Depends(get_current_user),
