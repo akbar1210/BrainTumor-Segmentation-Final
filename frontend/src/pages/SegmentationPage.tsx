@@ -458,7 +458,7 @@ export default function SegmentationPage() {
   }, [confidence]);
 
   const [inferenceProvider, setInferenceProvider] =
-    useState<InferenceProvider>("freestyle");
+    useState<InferenceProvider>("codespaces");
 
   const [loadingAttention, setLoadingAttention] =
     useState(false);
@@ -2138,10 +2138,10 @@ export default function SegmentationPage() {
                   disabled={isInferenceRunning}
                   className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 disabled:bg-slate-100"
                 >
-                  <option value="freestyle">Freestyle VM — CPU inference worker</option>
+                  <option value="codespaces">GitHub Codespaces — CPU inference worker</option>
                 </select>
                 <p className="mt-1 text-xs text-slate-500">
-                  Job disimpan di Neon, lalu Vercel meminta Freestyle VM untuk start/resume jika VM sedang paused atau stopped. Worker Freestyle menjalankan model lokal pada CPU.
+                  Job disimpan di Neon dan diproses oleh worker GitHub Codespaces selama Codespace aktif. Worker menjalankan model lokal pada CPU.
                 </p>
               </div>
               <div>

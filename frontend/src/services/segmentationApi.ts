@@ -285,7 +285,7 @@ export async function runModelComparison(
    ASYNCHRONOUS INFERENCE JOB API
 ========================================================= */
 
-export type InferenceProvider = "freestyle";
+export type InferenceProvider = "codespaces";
 
 export type RequestedInferenceModel =
   | "attention_unet"

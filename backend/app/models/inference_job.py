@@ -37,7 +37,7 @@ class InferenceJob(Base):
             name="ck_inference_jobs_attempt_count",
         ),
         CheckConstraint(
-            "provider IN ('freestyle', 'codespaces')",
+            "provider = 'codespaces'",
             name="ck_inference_jobs_provider",
         ),
         Index(

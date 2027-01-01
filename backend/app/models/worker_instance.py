@@ -22,7 +22,7 @@ class WorkerInstance(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "provider IN ('freestyle', 'codespaces')",
+            "provider = 'codespaces'",
             name="ck_worker_instances_provider",
         ),
         Index(

@@ -37,7 +37,7 @@ def test_validate_provider_accepts_codespaces():
     assert worker.validate_provider("codespaces") == "codespaces"
 
 
-@pytest.mark.parametrize("provider", ["freestyle", "modal", "kaggle", "", "unknown"])
+@pytest.mark.parametrize("provider", ["modal", "kaggle", "", "unknown"])
 def test_validate_provider_rejects_unsupported_provider(provider):
     with pytest.raises(ValueError):
         worker.validate_provider(provider)
@@ -203,7 +203,7 @@ def test_process_job_rejects_provider_mismatch(monkeypatch):
     job_id = uuid4()
     job = SimpleNamespace(
         id=job_id,
-        provider="freestyle",
+        provider="modal",
         status="running",
         worker_id=worker.WORKER_ID,
     )
