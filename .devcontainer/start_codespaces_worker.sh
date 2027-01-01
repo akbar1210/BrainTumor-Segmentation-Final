@@ -37,6 +37,7 @@ for key in "${required_vars[@]}"; do
 done
 
 export INFERENCE_WORKER_PROVIDER=codespaces
+export MRI_STORAGE_BACKEND=blomp
 
 exec 9>"$LOCK_FILE"
 flock -n 9 || exit 0

@@ -40,7 +40,7 @@ from app.services.ai.worker_status import write_worker_status
 POLL_INTERVAL_SECONDS = 2
 HEARTBEAT_INTERVAL_SECONDS = 5
 
-LEASE_DURATION_SECONDS = 30
+LEASE_DURATION_SECONDS = 180
 MAX_JOB_ATTEMPTS = 3
 
 SUPPORTED_PROVIDERS = {"codespaces"}
