@@ -503,6 +503,9 @@ export default function SegmentationPage() {
   const [editorInitialMask, setEditorInitialMask] =
     useState<string | null>(null);
 
+  const [editorMaskSchema, setEditorMaskSchema] =
+    useState<"semantic" | "binary_foreground">("semantic");
+
   const [editorTitle, setEditorTitle] =
     useState("Manual Segmentation Annotation");
 
@@ -1323,6 +1326,7 @@ export default function SegmentationPage() {
     setMessage(null);
 
     setEditorInitialMask(null);
+    setEditorMaskSchema("semantic");
     setEditorTitle("Manual Segmentation Annotation");
     setEditingRecordId(null);
     setEditorImageId(selectedMRI);
@@ -1336,6 +1340,7 @@ export default function SegmentationPage() {
   function handleAnnotateInference(
     result: InferenceResult | null,
     title: string,
+    maskSchema: "semantic" | "binary_foreground",
   ) {
     if (!canAnnotate) {
       setError("Role akun ini tidak memiliki izin anotasi.");
@@ -1358,6 +1363,7 @@ export default function SegmentationPage() {
     setMessage(null);
 
     setEditorInitialMask(mask);
+    setEditorMaskSchema(maskSchema);
     setEditorTitle(title);
     setEditingRecordId(null);
     setEditorImageId(selectedMRI);
@@ -1385,6 +1391,21 @@ export default function SegmentationPage() {
     }
 
     setEditorInitialMask(storedMask);
+
+    const storedMaskSchema =
+      storedDetail.parameters?.mask_label_schema ??
+      storedDetail.parameters?.label_schema ??
+      storedDetail.parameters?.source_label_schema;
+
+    setEditorMaskSchema(
+      storedMaskSchema === "binary_foreground" ||
+      (
+        storedMaskSchema == null &&
+        storedDetail.model_name === "attention_unet"
+      )
+        ? "binary_foreground"
+        : "semantic",
+    );
 
     setEditorTitle(
       `Edit annotation · ${storedDetail.model_name}`,
@@ -1445,17 +1466,30 @@ export default function SegmentationPage() {
     setMessage(null);
 
     try {
-      const parameters: SegmentationSavePayload["parameters"] = {
-        label_schema: "with_background",
-        source_label_schema: "with_background",
-        num_classes: 4,
+      const isBinaryMask =
+        editorMaskSchema === "binary_foreground";
 
-        class_mapping: {
-          "0": "Background",
-          "1": "Glioma",
-          "2": "Meningioma",
-          "3": "Pituitary",
-        },
+      const savedLabelSchema = isBinaryMask
+        ? "binary_foreground"
+        : "with_background";
+
+      const parameters: SegmentationSavePayload["parameters"] = {
+        label_schema: savedLabelSchema,
+        source_label_schema: savedLabelSchema,
+        mask_label_schema: savedLabelSchema,
+        num_classes: isBinaryMask ? 2 : 4,
+
+        class_mapping: isBinaryMask
+          ? {
+              "0": "Background",
+              "1": "Tumor",
+            }
+          : {
+              "0": "Background",
+              "1": "Glioma",
+              "2": "Meningioma",
+              "3": "Pituitary",
+            },
 
         annotation_source: "manual",
         editor_statistics: statistics,
@@ -1511,6 +1545,7 @@ export default function SegmentationPage() {
 
       setEditorOpen(false);
       setEditorInitialMask(null);
+      setEditorMaskSchema("semantic");
       setEditingRecordId(null);
       setEditorImageId(null);
 
@@ -1554,6 +1589,7 @@ export default function SegmentationPage() {
 
     setEditorOpen(false);
     setEditorInitialMask(null);
+    setEditorMaskSchema("semantic");
     setEditingRecordId(null);
     setEditorImageId(null);
   }
@@ -2327,7 +2363,7 @@ Nilai default YOLO11-Seg adalah 0.25.
                 title="Attention U-Net"
                 imageUrl={previewUrl}
                 maskBase64={attentionMask}
-                labelSchema="with_background"
+                labelSchema="binary_foreground"
                 loading={
                   loadingPreview ||
                   loadingAttention ||
@@ -2345,6 +2381,7 @@ Nilai default YOLO11-Seg adalah 0.25.
                         handleAnnotateInference(
                           attentionResult,
                           "Annotate · Attention U-Net",
+                          "binary_foreground",
                         )
                       }
                       disabled={isWorkspaceBusy || editorOpen}
@@ -2379,6 +2416,7 @@ Nilai default YOLO11-Seg adalah 0.25.
                         handleAnnotateInference(
                           yoloResult,
                           "Annotate · YOLO11-Seg",
+                          "semantic",
                         )
                       }
                       disabled={isWorkspaceBusy || editorOpen}
@@ -2629,6 +2667,7 @@ Nilai default YOLO11-Seg adalah 0.25.
             <SegmentationEditor
               imageUrl={previewUrl}
               initialMaskBase64={editorInitialMask}
+              maskSchema={editorMaskSchema}
               title={editorTitle}
               onSave={handleSaveAnnotation}
               onClose={handleCloseEditor}

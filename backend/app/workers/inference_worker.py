@@ -39,6 +39,7 @@ from app.services.ai.worker_status import write_worker_status
 
 POLL_INTERVAL_SECONDS = 2
 HEARTBEAT_INTERVAL_SECONDS = 5
+MODEL_IDLE_UNLOAD_SECONDS = 600
 
 LEASE_DURATION_SECONDS = 180
 MAX_JOB_ATTEMPTS = 3
@@ -1117,22 +1118,24 @@ def _heartbeat_loop(
     while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
         current_job_id = get_active_job()
 
-        try:
-            if current_job_id:
+        # Handle job lease renewal independently from worker status.
+        if current_job_id:
+            try:
                 job_uuid = UUID(current_job_id)
                 renewed = renew_job_lease(job_uuid)
 
                 if not renewed:
                     # A terminal update clears worker_id and lease.
                     # That is a normal completion, not lease loss.
-                    current_status, current_owner = get_job_state(job_uuid)
+                    current_status, current_owner = get_job_state(
+                        job_uuid
+                    )
 
                     if current_status in TERMINAL_JOB_STATUSES:
                         continue
 
-                    # If the job is still running but ownership or
-                    # lease renewal failed, stop processing it.
                     LOST_LEASE_EVENT.set()
+
                     logger.error(
                         "Worker (%s) lost lease for job %s "
                         "(status=%s, owner=%s).",
@@ -1141,28 +1144,50 @@ def _heartbeat_loop(
                         current_status,
                         current_owner,
                     )
-                    write_status(
-                        state="error",
-                        job_id=current_job_id,
-                        error="Inference job lease lost.",
-                        provider=provider,
-                    )
+
+                    try:
+                        write_status(
+                            state="error",
+                            job_id=current_job_id,
+                            error="Inference job lease lost.",
+                            provider=provider,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Could not persist worker status "
+                            "after lease loss (job_id=%s).",
+                            current_job_id,
+                        )
+
                     continue
 
+            except Exception:
+                logger.exception(
+                    "Could not renew inference job lease "
+                    "(provider=%s, job_id=%s).",
+                    provider,
+                    current_job_id,
+                )
+
+                # Renewal failure means lease ownership cannot
+                # be confirmed. Stop processing this job.
+                LOST_LEASE_EVENT.set()
+                continue
+
+        # Worker-status persistence is independent of job lease.
+        try:
             write_status(
                 state="running" if current_job_id else "idle",
                 job_id=current_job_id,
                 provider=provider,
             )
-
         except Exception:
             logger.exception(
-                "Could not refresh worker heartbeat or job lease "
-                "(provider=%s).",
+                "Could not refresh worker status "
+                "(provider=%s, job_id=%s).",
                 provider,
+                current_job_id,
             )
-            if current_job_id:
-                LOST_LEASE_EVENT.set()
 
 
 # ============================================================
@@ -1176,8 +1201,6 @@ def run_worker(provider: str | None = None):
         provider or os.getenv("INFERENCE_WORKER_PROVIDER", "codespaces")
     )
 
-    # Permit a clean restart if run_worker is invoked again in the
-    # same Python process (for example, during controlled testing).
     STOP_WORKER = False
     LOST_LEASE_EVENT.clear()
     set_active_job(None)
@@ -1204,6 +1227,20 @@ def run_worker(provider: str | None = None):
     heartbeat_thread.start()
 
     try:
+        # Preload both models when the worker starts.
+        logger.info("Preloading both AI segmentation models...")
+
+        preload_result = ai_model_manager.load_all()
+
+        if preload_result.get("success"):
+            logger.info("Both AI models successfully preloaded.")
+        else:
+            logger.error(
+                "One or more AI models failed to preload. "
+                "The worker remains available for inference retries."
+            )
+
+        idle_since = time.monotonic()
         write_status(state="idle", provider=provider)
 
         while not STOP_WORKER:
@@ -1212,6 +1249,33 @@ def run_worker(provider: str | None = None):
                 job_id = claim_next_job(provider=provider)
 
                 if job_id is None:
+                    idle_duration = time.monotonic() - idle_since
+
+                    model_status = ai_model_manager.get_status()
+                    any_model_loaded = any(
+                        item.get("loaded", False)
+                        for item in model_status["models"].values()
+                    )
+
+                    if (
+                        any_model_loaded
+                        and idle_duration >= MODEL_IDLE_UNLOAD_SECONDS
+                    ):
+                        logger.info(
+                            "Worker idle for %s seconds. "
+                            "Unloading AI models.",
+                            MODEL_IDLE_UNLOAD_SECONDS,
+                        )
+
+                        ai_model_manager.unload_all()
+
+                        write_status(
+                            state="idle",
+                            provider=provider,
+                        )
+
+                        logger.info("AI models unloaded.")
+
                     time.sleep(POLL_INTERVAL_SECONDS)
                     continue
 
@@ -1225,16 +1289,23 @@ def run_worker(provider: str | None = None):
 
                 try:
                     process_job(job_id, provider=provider)
+
                 finally:
                     set_active_job(None)
                     LOST_LEASE_EVENT.clear()
-                    write_status(state="idle", provider=provider)
+                    idle_since = time.monotonic()
+
+                    write_status(
+                        state="idle",
+                        provider=provider,
+                    )
 
             except Exception as error:
                 logger.exception(
                     "Worker loop error (provider=%s).",
                     provider,
                 )
+
                 try:
                     write_status(
                         state="error",
@@ -1242,7 +1313,9 @@ def run_worker(provider: str | None = None):
                         provider=provider,
                     )
                 except Exception:
-                    logger.exception("Could not write worker heartbeat.")
+                    logger.exception(
+                        "Could not write worker heartbeat."
+                    )
 
                 time.sleep(POLL_INTERVAL_SECONDS)
 
@@ -1252,9 +1325,21 @@ def run_worker(provider: str | None = None):
         heartbeat_thread.join(timeout=10)
 
         try:
-            write_status(state="stopped", provider=provider)
+            ai_model_manager.unload_all()
         except Exception:
-            logger.exception("Could not write final worker status.")
+            logger.exception(
+                "Could not unload AI models during shutdown."
+            )
+
+        try:
+            write_status(
+                state="stopped",
+                provider=provider,
+            )
+        except Exception:
+            logger.exception(
+                "Could not write final worker status."
+            )
 
     logger.info(
         "Inference worker stopped. Worker ID: %s | Provider: %s",

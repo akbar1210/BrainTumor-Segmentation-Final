@@ -279,6 +279,9 @@ function loadMaskFromBase64(
           throw new Error("Canvas tidak tersedia.");
         }
 
+        // Mask berisi ID kelas kategorikal, bukan foto kontinu.
+        // Hindari interpolasi yang dapat menciptakan ID kelas baru.
+        context.imageSmoothingEnabled = false;
         context.drawImage(image, 0, 0, width, height);
 
         const imageData = context.getImageData(
@@ -1039,6 +1042,10 @@ export default function SegmentationEditor({
   const [selectedClass, setSelectedClass] =
     useState<TumorClass>(1);
 
+  // Binary masks must always use foreground class ID 1.
+  const activeClassId: TumorClass =
+    maskSchema === "binary_foreground" ? 1 : selectedClass;
+
   const [tool, setTool] = useState<EditorTool>(initialTool);
   const [editorMode, setEditorMode] = useState<EditorMode>(
     initialTool === "polygon" ? "polygon" : "refinement",
@@ -1456,7 +1463,7 @@ export default function SegmentationEditor({
               const index = y * imageWidth + x;
 
               mask[index] =
-                tool === "eraser" ? 0 : selectedClass;
+                tool === "eraser" ? 0 : activeClassId;
             }
           }
         }
@@ -1469,8 +1476,9 @@ export default function SegmentationEditor({
       imageWidth,
       imageHeight,
       refresh,
-      selectedClass,
+      activeClassId,
       tool,
+      maskSchema,
     ],
   );
 
@@ -1718,7 +1726,7 @@ export default function SegmentationEditor({
       imageWidth,
       imageHeight,
       polygonPoints,
-      selectedClass,
+      activeClassId,
     );
 
     if (masksEqual(maskRef.current, next)) {
@@ -1897,7 +1905,7 @@ export default function SegmentationEditor({
           current,
           imageWidth,
           imageHeight,
-          selectedClass,
+          activeClassId,
           "opening",
         );
       }
@@ -1907,7 +1915,7 @@ export default function SegmentationEditor({
           current,
           imageWidth,
           imageHeight,
-          selectedClass,
+          activeClassId,
           "closing",
         );
       }
@@ -1917,7 +1925,7 @@ export default function SegmentationEditor({
           current,
           imageWidth,
           imageHeight,
-          selectedClass,
+          activeClassId,
         );
       }
 
@@ -1926,7 +1934,7 @@ export default function SegmentationEditor({
           current,
           imageWidth,
           imageHeight,
-          selectedClass,
+          activeClassId,
         );
       }
 
@@ -1935,7 +1943,7 @@ export default function SegmentationEditor({
           current,
           imageWidth,
           imageHeight,
-          selectedClass,
+          activeClassId,
           minimumArea,
         );
       }
@@ -1952,7 +1960,7 @@ export default function SegmentationEditor({
     [
       imageWidth,
       imageHeight,
-      selectedClass,
+      activeClassId,
       minimumArea,
       loading,
       saving,

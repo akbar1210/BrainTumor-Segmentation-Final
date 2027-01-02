@@ -14,8 +14,8 @@ interface BrushControlsProps {
 
 const classes = [
   { id: 1, label: "Glioma", color: "#ef4444" },
-  { id: 2, label: "Meningioma", color: "#22c55e" },
-  { id: 3, label: "Pituitary", color: "#3b82f6" },
+  { id: 2, label: "Meningioma", color: "#3b82f6" },
+  { id: 3, label: "Pituitary", color: "#22c55e" },
 ];
 
 export default function BrushControls({

@@ -1,3 +1,4 @@
+import gc
 import shutil
 from pathlib import Path
 from threading import RLock
@@ -317,6 +318,46 @@ class AIModelManager:
                     error=str(error),
                 )
                 return False
+
+    def unload_all(self) -> dict:
+        """Release both model objects and reclaim process memory."""
+
+        with self._lock:
+            attention_was_loaded = self.attention_unet is not None
+            yolo_was_loaded = self.yolo11 is not None
+
+            self.attention_unet = None
+            self.yolo11 = None
+
+            if attention_was_loaded:
+                try:
+                    import tensorflow as tf
+                    tf.keras.backend.clear_session()
+                except Exception:
+                    pass
+
+            if yolo_was_loaded:
+                try:
+                    import torch
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:
+                    pass
+
+            gc.collect()
+
+            for state in self.status.values():
+                state.update(
+                    loaded=False,
+                    verified=False,
+                    loading=False,
+                    error=None,
+                )
+
+            return {
+                "success": True,
+                **self.get_status(),
+            }
 
     def load_all(self) -> dict:
         attention_ok = self.load_attention_unet()

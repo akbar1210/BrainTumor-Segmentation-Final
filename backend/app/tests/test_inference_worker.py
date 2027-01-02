@@ -294,3 +294,86 @@ def test_heartbeat_does_not_mark_terminal_job_as_lost(monkeypatch):
     worker._heartbeat_loop(StopAfterOneCycle())
 
     assert not worker.LOST_LEASE_EVENT.is_set()
+
+def test_heartbeat_status_failure_does_not_mark_lease_as_lost(
+    monkeypatch,
+):
+    job_id = uuid4()
+    worker.LOST_LEASE_EVENT.clear()
+
+    monkeypatch.setattr(
+        worker,
+        "get_active_job",
+        lambda: str(job_id),
+    )
+
+    monkeypatch.setattr(
+        worker,
+        "renew_job_lease",
+        lambda identity: True,
+    )
+
+    def fail_write_status(**kwargs):
+        raise RuntimeError("worker status database failure")
+
+    monkeypatch.setattr(
+        worker,
+        "write_status",
+        fail_write_status,
+    )
+
+    class StopAfterOneCycle:
+        def __init__(self):
+            self.calls = 0
+
+        def wait(self, timeout):
+            self.calls += 1
+            return self.calls > 1
+
+    try:
+        worker._heartbeat_loop(StopAfterOneCycle())
+        assert not worker.LOST_LEASE_EVENT.is_set()
+    finally:
+        worker.LOST_LEASE_EVENT.clear()
+
+
+def test_heartbeat_renewal_exception_marks_lease_as_lost(
+    monkeypatch,
+):
+    job_id = uuid4()
+    worker.LOST_LEASE_EVENT.clear()
+
+    monkeypatch.setattr(
+        worker,
+        "get_active_job",
+        lambda: str(job_id),
+    )
+
+    def fail_renewal(identity):
+        raise RuntimeError("lease renewal database failure")
+
+    monkeypatch.setattr(
+        worker,
+        "renew_job_lease",
+        fail_renewal,
+    )
+
+    monkeypatch.setattr(
+        worker,
+        "write_status",
+        lambda **kwargs: None,
+    )
+
+    class StopAfterOneCycle:
+        def __init__(self):
+            self.calls = 0
+
+        def wait(self, timeout):
+            self.calls += 1
+            return self.calls > 1
+
+    try:
+        worker._heartbeat_loop(StopAfterOneCycle())
+        assert worker.LOST_LEASE_EVENT.is_set()
+    finally:
+        worker.LOST_LEASE_EVENT.clear()
